@@ -20,6 +20,7 @@
 - [C# implementation](../dotnet/README.md)
 - [Python implementation](../python/README.md)
 - [Telephony provider guide (BYOT)](Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md)
+- [电话服务提供商指南（BYOT，中文版）](Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29%20-%20zh-CN.md)
 
 ## Advanced deployment
 
