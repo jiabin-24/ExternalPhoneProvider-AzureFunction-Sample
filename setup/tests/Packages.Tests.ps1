@@ -65,7 +65,7 @@ try {
             Assert-EppArchive -Path $script:PackagePath -Language $language -Kind ready
             foreach ($missing in $required[$language]) {
                 $path = New-TestArchive @($required[$language] | Where-Object { $_ -cne $missing })
-                Assert-Throws { Assert-EppArchive -Path $path -Language $language -Kind ready } 'must contain exactly one|no Azure Functions extension assemblies'
+                Assert-Throws { Assert-EppArchive -Path $path -Language $language -Kind ready } 'must contain exactly one|no Azure Functions extension assemblies|worker indexing'
             }
             foreach ($unsafe in @('../outside.txt', '/absolute.txt', 'C:/absolute.txt', 'src\backslash.txt', 'src/../outside.txt')) {
                 $path = New-TestArchive ($required[$language] + $unsafe)
@@ -120,6 +120,17 @@ try {
             $selection = Get-EppLanguage -AssetDirectory $SetupDirectory -Language $language -PackagePath $invalidArchive
             Assert-Throws { Get-EppPackage -Selection $selection -Directory $Directory } 'must contain exactly one'
         }
+        $indexedNames = @($required.dotnet | Where-Object { $_ -cne 'functions.metadata' })
+        foreach ($indexing in @('"true"', 'true')) {
+            $path = New-TestArchive $indexedNames "{`"description`":{`"workerIndexing`":$indexing}}"
+            Assert-EppArchive -Path $path -Language dotnet -Kind ready
+        }
+        foreach ($indexing in @('"false"', 'false', 'null')) {
+            $path = New-TestArchive $indexedNames "{`"description`":{`"workerIndexing`":$indexing}}"
+            Assert-Throws { Assert-EppArchive -Path $path -Language dotnet -Kind ready } 'worker indexing'
+        }
+        $path = New-TestArchive ($required.dotnet + 'functions.metadata')
+        Assert-Throws { Assert-EppArchive -Path $path -Language dotnet -Kind ready } 'duplicate'
         Assert-Throws { Get-EppLanguage -AssetDirectory $SetupDirectory -PackagePath $Directory } 'local ZIP file'
         Assert-Throws { Get-EppLanguage -AssetDirectory $SetupDirectory -PackagePath (Join-Path $Directory 'missing.zip') } 'does not exist'
         foreach ($url in @('http://downloads.contoso.com/package.zip', 'ftp://downloads.contoso.com/package.zip', 'https://user:password@downloads.contoso.com/package.zip', 'https://downloads.contoso.com/package.zip?token=secret')) {

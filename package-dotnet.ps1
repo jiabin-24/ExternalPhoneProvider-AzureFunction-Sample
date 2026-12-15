@@ -16,14 +16,14 @@ try {
     dotnet publish (Join-Path $source 'dotnet.csproj') --configuration Release --runtime linux-x64 `
         --self-contained false -p:UseAppHost=false --output $stage --nologo
     if ($LASTEXITCODE -ne 0) { throw '.NET publish failed.' }
-    foreach ($name in @('host.json', 'dotnet.dll', 'functions.metadata', 'worker.config.json', '.azurefunctions')) {
+    foreach ($name in @('host.json', 'dotnet.dll', 'dotnet.runtimeconfig.json', 'worker.config.json', 'extensions.json', '.azurefunctions')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $name))) { throw "Missing .NET publish output: $name." }
     }
     $zip = Join-Path $temporary 'app.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
     New-Item -ItemType Directory -Path (Split-Path $archive) -Force | Out-Null
     [IO.File]::Move($zip, $archive)
-    Write-Host 'Framework-dependent .NET 10 Linux x64 ZIP created.'
+    Write-Host 'Framework-dependent .NET 11 Linux x64 ZIP created.'
     Get-Item -LiteralPath $archive | Select-Object FullName, Length
 } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }

@@ -152,7 +152,7 @@ function Assert-EppArchive {
             }
             'dotnet' {
                 if ($Kind -eq 'source') { $required += 'dotnet.csproj' }
-                else { $required += @('worker.config.json', 'functions.metadata', 'dotnet.dll', 'dotnet.runtimeconfig.json') }
+                else { $required += @('worker.config.json', 'dotnet.dll', 'dotnet.runtimeconfig.json') }
             }
             'python' {
                 $required += @('function_app.py', 'requirements.txt', 'src/jwe.py', 'src/provider.py')
@@ -162,6 +162,20 @@ function Assert-EppArchive {
         foreach ($file in $required) {
             if (@($names | Where-Object { $_ -ceq $file }).Count -ne 1) {
                 throw "The $Language $Kind ZIP must contain exactly one '$file' at its required deployment path."
+            }
+        }
+        if ($Language -eq 'dotnet' -and $Kind -eq 'ready') {
+            $metadataCount = @($names | Where-Object { $_ -ceq 'functions.metadata' }).Count
+            if ($metadataCount -gt 1) { throw "The .NET ZIP must not contain duplicate 'functions.metadata' entries." }
+            if ($metadataCount -eq 0) {
+                $reader = [IO.StreamReader]::new($archive.GetEntry('worker.config.json').Open())
+                try { $worker = ConvertFrom-Json -InputObject $reader.ReadToEnd() -AsHashtable }
+                finally { $reader.Dispose() }
+                if ($worker -isnot [Collections.IDictionary] -or
+                    $worker['description'] -isnot [Collections.IDictionary] -or
+                    [string]$worker['description']['workerIndexing'] -ine 'true') {
+                    throw 'The .NET ZIP must contain functions.metadata or enable worker indexing in worker.config.json.'
+                }
             }
         }
         if ($Language -eq 'dotnet' -and $Kind -eq 'ready' -and -not @($names | Where-Object { $_ -cmatch '^\.azurefunctions/[^/]+\.dll$' }).Count) {

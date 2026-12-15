@@ -186,7 +186,7 @@ Keep checksum verification enabled. Align the launcher and
 
 ### C# package fails to load
 
-Use the `-dotnet` release with a **.NET 10 isolated** Function App.
+Use the `-dotnet` release with a **.NET 11 isolated** Function App.
 The ZIP includes framework-dependent Linux x64 output, Function metadata, and extension assemblies.
 For custom builds, use [package-dotnet.ps1](../../package-dotnet.ps1).
 

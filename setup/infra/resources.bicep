@@ -23,8 +23,8 @@ var runtimes = {
   }
   dotnet: {
     worker: 'dotnet-isolated'
-    stack: 'DOTNET-ISOLATED|10.0'
-    version: '10.0'
+    stack: 'DOTNET-ISOLATED|11.0'
+    version: '11.0'
   }
   python: {
     worker: 'python'

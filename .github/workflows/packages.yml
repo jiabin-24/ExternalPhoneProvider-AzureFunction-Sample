@@ -26,7 +26,7 @@ jobs:
           python-version: '3.11'
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
       - name: Test JavaScript
         working-directory: javascript
         run: |
@@ -74,7 +74,7 @@ jobs:
         run: |
           $required = @{
             javascript = @('host.json', 'src/functions/SendOtp.js', 'node_modules/@azure/functions/package.json')
-            dotnet = @('host.json', 'dotnet.dll', 'functions.metadata', 'worker.config.json')
+            dotnet = @('host.json', 'dotnet.dll', 'dotnet.runtimeconfig.json', 'worker.config.json', 'extensions.json')
             python = @('host.json', 'function_app.py', 'requirements.txt', 'src/jwe.py', 'src/provider.py', '.python_packages/lib/site-packages/azure/functions/__init__.py')
           }
           $module = Import-Module ./setup/support/Epp.Setup.psm1 -Force -PassThru
