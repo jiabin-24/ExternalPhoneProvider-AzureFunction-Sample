@@ -145,6 +145,34 @@ public class SendOtpTests
         }));
     }
 
+    [Fact]
+    public async Task AliyunLiveUsesAccessKeyAndEvaluationSkipsAllProviderWork()
+    {
+        using var rig = new HandlerRig();
+        rig.Env["EPP_PROVIDER_NAME"] = "aliyun";
+        rig.Env["EPP_PROVIDER_AUTH_MODE"] = "apiKey";
+        var context = JsonSerializer.SerializeToElement(new { phoneNumber = "+8613800138000", otp = "001234" });
+        AssertAccepted(await rig.Invoke("evaluation", deliveryOverrides: context));
+        Assert.Equal(0, rig.Http.Calls);
+        AssertFailure(rig, await rig.Invoke(deliveryOverrides: context), 502);
+        Assert.Equal(0, rig.Http.Calls);
+
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_ID"] = "private-aliyun-id";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "private-aliyun-secret";
+        rig.Env["ALIYUN_SMS_SIGN_NAME"] = "Test signature";
+        rig.Env["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST";
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://dysmsapi.aliyuncs.com/";
+        rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"Code\":\"OK\",\"BizId\":\"business-id\"}"));
+        AssertAccepted(await rig.Invoke(deliveryOverrides: context));
+        Assert.Equal(1, rig.Http.Calls);
+        Assert.Equal((0, 0), (rig.OAuthCalls, rig.Secrets.Calls));
+        AssertFailure(rig, await rig.Invoke(channel: "voice", deliveryOverrides: context), 502);
+        Assert.Equal(1, rig.Http.Calls);
+        var logs = string.Join("\n", rig.Log.Messages) + JsonSerializer.Serialize(rig.Log.Records);
+        foreach (var sensitive in new[] { "001234", "13800138000", "private-aliyun-id", "private-aliyun-secret" })
+            Assert.DoesNotContain(sensitive, logs);
+    }
+
     [Theory]
     [InlineData("telesign", null)]
     [InlineData("telesign", "sms")]
@@ -1209,6 +1237,7 @@ public class SendOtpTests
                 Infobip,
                 new TelesignProvider(createIdentity, createOAuth),
                 new SopranoProvider(createIdentity, createOAuth),
+                new AliyunProvider(Env),
                 new ApiKeyProvider(Secrets),
             };
             Credentials = new CredentialTokenService();
@@ -1335,7 +1364,7 @@ public class SendOtpTests
         {
             Calls++;
             Url = request.RequestUri?.AbsoluteUri;
-            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             Headers = request.Headers.ToDictionary(header => header.Key, header => string.Join(",", header.Value), StringComparer.OrdinalIgnoreCase);
             return await Respond(cancellationToken);
         }

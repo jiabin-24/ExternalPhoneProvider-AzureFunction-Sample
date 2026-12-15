@@ -17,11 +17,9 @@ builder.Services.AddHttpClient(SendOtp.ProviderHttpClientName)
 builder.Services.AddSingleton<IEnv, ProcessEnv>();
 builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
 builder.Services.AddSingleton<JweDecryptor>();
-builder.Services.AddSingleton<PhoneProviderBase, InfobipProvider>();
-builder.Services.AddSingleton<PhoneProviderBase, TelesignProvider>();
-builder.Services.AddSingleton<PhoneProviderBase, SopranoProvider>();
+builder.Services.AddSingleton<PhoneProviderBase, AliyunProvider>();
 
 builder.Services.AddSingleton<CredentialTokenService>();
 builder.Services.AddSingleton<SendOtp>();
 
-builder.Build().Run();
+await builder.Build().RunAsync();

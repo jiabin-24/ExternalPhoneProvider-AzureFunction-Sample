@@ -1,0 +1,225 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Epp.Otp.Providers;
+using Xunit;
+
+namespace Epp.Otp.Tests;
+
+public class AliyunProviderTests
+{
+    private static TestEnv Settings() => new()
+    {
+        ["ALIBABA_CLOUD_ACCESS_KEY_ID"] = "test-id",
+        ["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "test-secret",
+        ["ALIYUN_SMS_SIGN_NAME"] = "Test signature",
+        ["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST",
+    };
+
+    private static OtpDelivery Delivery() =>
+        new("+8613800138000", "Your code is 001234.", "sms", "message-id", "correlation-id", "zh-CN", "001234");
+
+    [Theory]
+    [InlineData("+8613800138000", null)]
+    [InlineData("13800138000", "temporary-token")]
+    public async Task SendsExactEntraOtpInSignedSendSmsRequest(string phone, string? token)
+    {
+        var env = Settings();
+        env["ALIBABA_CLOUD_SECURITY_TOKEN"] = token;
+        var provider = new AliyunProvider(env);
+        var credentials = await new CredentialTokenService().GetCredentialsAsync(provider, new AppConfig());
+        using var handler = new ResponseHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Null(request.Content);
+            Assert.Equal("SendSms", Assert.Single(request.Headers.GetValues("x-acs-action")));
+            Assert.Equal("2017-05-25", Assert.Single(request.Headers.GetValues("x-acs-version")));
+            Assert.Equal("dysmsapi.aliyuncs.com", request.Headers.Host);
+            Assert.Equal(token is not null, request.Headers.Contains("x-acs-security-token"));
+            if (token is not null) Assert.Equal(token, Assert.Single(request.Headers.GetValues("x-acs-security-token")));
+
+            var rawQuery = request.RequestUri!.OriginalString.Split('?')[1];
+            var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
+                .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
+            Assert.Equal(4, parameters.Count);
+            Assert.Equal("13800138000", parameters["PhoneNumbers"]);
+            Assert.Equal("Test signature", parameters["SignName"]);
+            Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
+            using var template = JsonDocument.Parse(parameters["TemplateParam"]);
+            Assert.Equal("001234", template.RootElement.GetProperty("code").GetString());
+            Assert.Single(template.RootElement.EnumerateObject());
+            Assert.DoesNotContain("##code##", rawQuery);
+            Assert.DoesNotContain("Your code", rawQuery);
+            AssertSignature(request, rawQuery, "test-secret");
+            return Json(200, "{\"Code\":\"OK\",\"BizId\":\"business-id\",\"RequestId\":\"request-id\"}");
+        });
+        using var client = new HttpClient(handler);
+        var result = await provider.SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/",
+            Delivery() with { PhoneNumber = phone }, credentials, env, client, 1500);
+        Assert.Equal(Outcome.Continue, result.Outcome);
+        Assert.Equal("business-id", result.ProviderMessageId);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("ALIBABA_CLOUD_ACCESS_KEY_ID")]
+    [InlineData("ALIBABA_CLOUD_ACCESS_KEY_SECRET")]
+    public async Task MissingCredentialsFailThroughCredentialService(string setting)
+    {
+        var env = Settings();
+        env[setting] = " ";
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new CredentialTokenService().GetCredentialsAsync(new AliyunProvider(env), new AppConfig()));
+        Assert.Equal("provider credential unavailable", error.Message);
+        Assert.Null(error.InnerException);
+    }
+
+    [Fact]
+    public async Task CredentialFetchHonorsCancellationAndReadsUpdatedSettings()
+    {
+        var env = Settings();
+        var provider = new AliyunProvider(env);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            provider.FetchCredentialsAsync(new AppConfig(), cancellation.Token));
+        var original = await provider.FetchCredentialsAsync(new AppConfig());
+        env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "new-secret";
+        var updated = await provider.FetchCredentialsAsync(new AppConfig());
+        Assert.Equal("test-secret", original.Secret);
+        Assert.Equal("new-secret", updated.Secret);
+    }
+
+    [Theory]
+    [InlineData("+15551234567")]
+    [InlineData("1380013800")]
+    [InlineData("1380013800x")]
+    public async Task UnsupportedPhoneNumbersFailBeforeHttp(string phone)
+    {
+        var env = Settings();
+        using var handler = new ResponseHandler(_ => Json(200, "{\"Code\":\"OK\"}"));
+        using var client = new HttpClient(handler);
+        await Assert.ThrowsAsync<PhoneProviderBase.ProviderSendException>(() =>
+            new AliyunProvider(env).SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/",
+                Delivery() with { PhoneNumber = phone }, new ProviderCredentials("apiKey", "test-secret", "test-id"),
+                env, client, 1500));
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("voice", "https://dysmsapi.aliyuncs.com/", "001234", null)]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/", null, null)]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/", " ", null)]
+    [InlineData("sms", "http://dysmsapi.aliyuncs.com/", "001234", null)]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/send", "001234", null)]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/?existing=1", "001234", null)]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_SIGN_NAME")]
+    [InlineData("sms", "https://dysmsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_TEMPLATE_CODE")]
+    public async Task InvalidConfigurationNeverSends(string channel, string endpoint, string? otp, string? missing)
+    {
+        var env = Settings();
+        if (missing is not null) env.Remove(missing);
+        var provider = new AliyunProvider(env);
+        using var handler = new ResponseHandler(_ => Json(200, "{\"Code\":\"OK\"}"));
+        using var client = new HttpClient(handler);
+        var error = await Assert.ThrowsAsync<PhoneProviderBase.ProviderSendException>(() =>
+            provider.SendOtpAsync(channel, endpoint, Delivery() with { Otp = otp },
+                new ProviderCredentials("apiKey", "test-secret", "test-id"), env, client, 1500));
+        Assert.Equal(502, error.StatusCode);
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(200, "{\"Code\":\"OK\"}", Outcome.Continue, true, null)]
+    [InlineData(200, "{\"Code\":\"isv.BUSINESS_LIMIT_CONTROL\"}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{\"Code\":\"ok\"}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{}", Outcome.Fail, false, "unrecognized_provider_status")]
+    [InlineData(200, "null", Outcome.Fail, false, "unrecognized_provider_status")]
+    [InlineData(429, "{\"Code\":\"OK\"}", Outcome.Fail, true, "provider_http_error")]
+    [InlineData(500, "{\"Code\":\"InternalError\"}", Outcome.Fail, true, "provider_http_error")]
+    [InlineData(200, "invalid-json", Outcome.Fail, false, "invalid_provider_json")]
+    public async Task AcceptsOnlyHttpSuccessWithExactOkCode(
+        int status, string body, Outcome outcome, bool recognized, string? reason)
+    {
+        var env = Settings();
+        using var handler = new ResponseHandler(_ => Json(status, body));
+        using var client = new HttpClient(handler);
+        var result = await new AliyunProvider(env).SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/",
+            Delivery(), new ProviderCredentials("apiKey", "test-secret", "test-id"), env, client, 1500);
+        Assert.Equal(outcome, result.Outcome);
+        Assert.Equal(recognized, result.StatusRecognized);
+        Assert.Equal(reason, result.FailureReason);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task TimeoutDoesNotRetry()
+    {
+        var env = Settings();
+        using var handler = new TimeoutHandler();
+        using var client = new HttpClient(handler);
+        var error = await Assert.ThrowsAsync<PhoneProviderBase.ProviderSendException>(() =>
+            new AliyunProvider(env).SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/", Delivery(),
+                new ProviderCredentials("apiKey", "test-secret", "test-id"), env, client, 25));
+        Assert.Equal(504, error.StatusCode);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public void CanonicalQueryUsesRfc3986EncodingAndEncodedOrdinalSorting()
+    {
+        var parameters = new Dictionary<string, string>
+        {
+            ["z"] = "a b+!*'()~",
+            ["a"] = "{\"code\":\"001234\"}",
+        };
+        Assert.Equal("a=%7B%22code%22%3A%22001234%22%7D&z=a%20b%2B%21%2A%27%28%29~",
+            AliyunAcs3Signer.BuildCanonicalQuery(parameters));
+    }
+
+    private static void AssertSignature(HttpRequestMessage request, string rawQuery, string secret)
+    {
+        var authorization = request.Headers.Authorization!;
+        Assert.Equal("ACS3-HMAC-SHA256", authorization.Scheme);
+        var parts = authorization.Parameter!.Split(',').Select(part => part.Split('=', 2))
+            .ToDictionary(part => part[0], part => part[1]);
+        Assert.Equal("test-id", parts["Credential"]);
+        var names = request.Headers.Where(header => header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)
+                || header.Key.StartsWith("x-acs-", StringComparison.OrdinalIgnoreCase))
+            .Select(header => header.Key.ToLowerInvariant()).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        Assert.Equal(string.Join(';', names), parts["SignedHeaders"]);
+        var headers = string.Concat(names.Select(name => name + ":" + string.Join(',', request.Headers.GetValues(name)) + "\n"));
+        var emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        Assert.Equal(emptyHash, Assert.Single(request.Headers.GetValues("x-acs-content-sha256")));
+        var canonical = "POST\n/\n" + rawQuery + "\n" + headers + "\n" + string.Join(';', names) + "\n" + emptyHash;
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        var expected = Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),
+            Encoding.UTF8.GetBytes("ACS3-HMAC-SHA256\n" + hash)));
+        Assert.Equal(expected, parts["Signature"]);
+    }
+
+    private static HttpResponseMessage Json(int status, string body) =>
+        new((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private sealed class ResponseHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Timeout cancellation did not occur.");
+        }
+    }
+}
