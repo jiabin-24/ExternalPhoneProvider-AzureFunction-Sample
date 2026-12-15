@@ -70,7 +70,7 @@ You configure the authentication method policy in step 4.
 
 ### Costs
 
-**Important:** The integration runs on Azure resources in your subscription, billed based on your configuration and usage. To plan your budget, see [Estimate telecom-provider and Azure hosting costs](COST-CALCULATOR.md) before you deploy.
+**Important:** The integration runs on Azure resources in your subscription, billed based on your configuration and usage. To plan your budget, see [Estimate telecom-provider and Azure hosting costs](../COST-CALCULATOR.md) before you deploy.
 
 ### Run the setup script
 

@@ -4,7 +4,7 @@
 
 > **本指南仅适用于 BYOT。** 使用自带电话 (Bring Your Own Telephony，BYOT) 时，您发布自己的集成，客户在其各自的 Azure 订阅中部署集成。本指南不适用于自选电话 (Choose Your Own Telephony，CYOT)。在 CYOT 模式下，客户可在 Microsoft Entra 管理中心选择已集成的提供商；CYOT 提供商需遵循单独的 Microsoft 入门流程。
 
-> **您不是提供商？** 如果您是准备部署提供商已发布集成的客户，请改用[使用 API 设置自己的电话提供商的短信和语音服务（BYOT）](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md)。
+> **您不是提供商？** 如果您是准备部署提供商已发布集成的客户，请改用[使用 API 设置自己的电话提供商的短信和语音服务（BYOT）](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md)。
 
 ## 工作原理
 
@@ -164,12 +164,12 @@
 
 ## 7. 向客户提供设置说明
 
-请将客户引导至[使用 API 设置自己的电话提供商的短信和语音服务（BYOT）](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md)，了解部署、提供商授权、身份验证方法策略配置和测试。请提供该指南要求的提供商专用值。
+请将客户引导至[使用 API 设置自己的电话提供商的短信和语音服务（BYOT）](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md)，了解部署、提供商授权、身份验证方法策略配置和测试。请提供该指南要求的提供商专用值。
 
 客户需要：
 
-- 客户指南的[先决条件](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md#prerequisites)中列出的环境和工具。
-- 客户指南的[所需权限](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md#required-permissions)中列出的 Azure 和 Microsoft Entra 权限。
+- 客户指南的[先决条件](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#prerequisites)中列出的环境和工具。
+- 客户指南的[所需权限](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#required-permissions)中列出的 Azure 和 Microsoft Entra 权限。
 
 可参考以下命令。请将每个占位符替换为您发布的值：
 
@@ -208,7 +208,7 @@ Invoke-WebRequest `
 5. **满足您的服务的生产要求**，例如发件人注册和支持的国家/地区。
 6. 在 Microsoft Entra ID 中**手动激活**各预期通道的策略。
 
-设置脚本不会发送实时消息，也不会激活策略。请将客户引导至客户指南中的[步骤 4：更新身份验证方法策略](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md#step-4-update-the-authentication-method-policy)和[步骤 5：测试集成](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md#step-5-test-the-integration)。
+设置脚本不会发送实时消息，也不会激活策略。请将客户引导至客户指南中的[步骤 4：更新身份验证方法策略](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#step-4-update-the-authentication-method-policy)和[步骤 5：测试集成](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#step-5-test-the-integration)。
 
 ## 附录 A. 替代方案：API 密钥身份验证
 
