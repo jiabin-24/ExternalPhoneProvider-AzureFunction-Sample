@@ -19,7 +19,7 @@
 
 完成本指南后，您应具备：
 
-- 一个包含适配器、提供商配置和测试的公共 GitHub 分支。
+- 一个包含适配器、提供商配置和测试且客户可访问的仓库。
 - 针对您实现的每种运行时发布的 Function 软件包 (ZIP 文件)。
 - 客户说明，其中包含您的仓库、固定的源代码版本、提供商 ID、运行时、软件包下载 URL，以及与您的服务进行授权的方法。
 
@@ -32,7 +32,7 @@
 
 ## 1. 创建您的仓库
 
-1. 从最新的 `main` 分支创建 [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample) 的分支，放入贵组织中的**公共 GitHub 仓库**。请在此分支中保留您的实现和面向客户的发布版本；无需合并回原始仓库。
+1. 基于 [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample) 最新 `main` 创建您的仓库，保留实现和面向客户的发布版本，无需合并回原始仓库。客户有检出权限即可，仓库无需公开；私有软件包可分发受信任的本地 ZIP，通过 `-PackagePath` 部署。
 2. 在您的分支中启用 GitHub Actions。
 3. 根据贵组织的策略，允许软件包工作流使用 `contents: write` 权限。该工作流需要此权限发布版本。
 4. 使用 `main` 分支进行自动构建和发布。如果您从其他分支发布，请更新分支中工作流的推送筛选条件和发布条件。
@@ -177,19 +177,21 @@
 $repository = '<provider-organization>/<provider-repository>'
 $revision   = '<commit-id>'   # 您测试的准确源代码版本（40 个字符的 Git 提交 ID）
 
-Invoke-WebRequest `
-    -Uri "https://raw.githubusercontent.com/$repository/$revision/setup/Setup-Epp.ps1" `
-    -OutFile .\Setup-Epp.ps1
+git clone "https://github.com/$repository.git" .\provider-integration
+if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+Set-Location .\provider-integration
+git checkout --detach $revision
+if ($LASTEXITCODE -ne 0) { throw 'Source revision checkout failed.' }
 
-# 运行前请检查已下载的脚本。
-.\Setup-Epp.ps1 -SourceRepository $repository -SourceRef $revision `
+# 运行前请检查本地脚本和提供商配置。
+.\setup\Setup-Epp.ps1 -SourceRepository $repository `
     -Provider sample -Language javascript `
     -PackagePath 'https://github.com/<provider-organization>/<provider-repository>/releases/download/<release-tag>/released-package.zip'
 ```
 
 各值含义：
 
-- **`$revision`** 将设置脚本固定到您测试的确切版本。您可以在 GitHub 分支的 **Commits** 页面找到提交 ID。
+- **`$revision`** 检出您测试过的完整仓库版本。设置脚本直接读取本地配置，流水线 Agent 也适用；客户有访问权限即可，无需公开仓库。
 - **`-PackagePath`** 是要部署的软件包。它可以是版本下载 URL，也可以是本地文件（例如 `.\provider-package.zip`）。软件包必须包含已构建的部署文件和依赖项，而不是源代码归档。
   - URL 必须使用 HTTPS，并且不能包含凭据、查询字符串或片段标识符。
   - 设置脚本会验证归档并记录其哈希值，但不会为直接提供的软件包比较校验和。请仅分发受信任的构建。

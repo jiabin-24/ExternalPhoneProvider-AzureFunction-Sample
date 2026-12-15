@@ -2901,7 +2901,7 @@ function Invoke-EppSetup {
     .SYNOPSIS
         Configure and deploy one External Phone Provider endpoint in Azure.
     .DESCRIPTION
-        Uses commit-pinned infrastructure, provider profiles, and setup helpers downloaded by
+        Uses locally staged infrastructure, provider profiles, and setup helpers prepared by
         Setup-Epp.ps1. Downloads and verifies the selected Function ZIP from a stable GitHub release.
         Each language ZIP contains the application and its production dependencies.
         Azure CLI and its Bicep component are required. The Bicep component can be installed
@@ -3019,15 +3019,21 @@ function Invoke-EppSetup {
         throw 'Setup assets are missing. Run Setup-Epp.ps1 instead of invoking the temporary helper directly.'
     }
     $sourcePattern = '^https://raw\.githubusercontent\.com/' + [regex]::Escape($SourceRepository) + '/(?<revision>[0-9a-fA-F]{40})/setup$'
-    if ($SourceBaseUri -cnotmatch $sourcePattern) {
-        throw 'Setup assets must come from one commit-pinned source repository.'
+    if ($SourceBaseUri -cmatch $sourcePattern) {
+        $sourceRevision = $Matches.revision.ToLowerInvariant()
     }
-    $sourceRevision = $Matches.revision.ToLowerInvariant()
+    elseif ([Uri]::IsWellFormedUriString($SourceBaseUri, [UriKind]::Absolute) -and
+        ([Uri]$SourceBaseUri).IsFile -and (Test-Path -LiteralPath ([Uri]$SourceBaseUri).LocalPath -PathType Container)) {
+        $sourceRevision = 'local'
+    }
+    else {
+        throw 'Setup assets must identify a local checkout or one commit-pinned source repository.'
+    }
     $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
     $assetPrefix = $AssetDirectory.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     if ($OutputDirectory.Equals($AssetDirectory, [StringComparison]::OrdinalIgnoreCase) -or
         $OutputDirectory.StartsWith($assetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw '-OutputDirectory must be outside the temporary setup download directory.'
+        throw '-OutputDirectory must be outside the temporary setup asset directory.'
     }
     $workingDirectory = Join-Path ([IO.Path]::GetTempPath()) "epp-setup-$([Guid]::NewGuid().ToString('N'))"
     try {

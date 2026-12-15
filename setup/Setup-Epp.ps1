@@ -1,10 +1,10 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Download the EPP deployment tools, collect settings, and review one deployment plan.
+    Load local EPP deployment tools, collect settings, and review one deployment plan.
 .DESCRIPTION
-    Download only this file. Supporting PowerShell, Bicep, and provider JSON files come from
-    the selected public GitHub repository (Azure-Samples by default).
+    Run this file from a repository checkout. Supporting PowerShell, Bicep, and provider JSON
+    files are read from its setup directory, including on a pipeline agent.
     Microsoft Graph operations reuse the Azure CLI user session through az ad and az rest.
     Interactive setup can select cached tenants, subscriptions, applications, and Azure regions,
     or create a dedicated app registration after final deployment approval.
@@ -20,7 +20,8 @@
     New applications use an alphabetized provider list and are created only after deployment approval.
     Required for unattended setup.
 .PARAMETER SourceRepository
-    Public GitHub owner/repository containing the setup files. Use with SourceRef to test a fork.
+    GitHub owner/repository used for package release lookup when PackagePath is omitted.
+    Does not affect local setup files.
 .PARAMETER PackageReleaseTag
     Optional exact stable epp-packages-<run>-<attempt>-<language> tag (javascript, dotnet, or python).
     By default, setup uses the latest stable CI release for the selected language; C# uses dotnet.
@@ -83,7 +84,6 @@ param(
     [string] $OutputDirectory = (Join-Path $PSScriptRoot 'epp-output'),
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')]
     [string] $SourceRepository = 'Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample',
-    [string] $SourceRef = 'main',
     [string] $PackageReleaseTag,
     [ValidateNotNullOrEmpty()]
     [string] $PackagePath,
@@ -97,52 +97,45 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$repository = $SourceRepository
 $arguments = @{} + $PSBoundParameters
-$arguments.Remove('SourceRef')
 $arguments.OutputDirectory = $OutputDirectory
 $arguments.SourceRepository = $SourceRepository
-$downloadDirectory = Join-Path ([IO.Path]::GetTempPath()) "epp-download-$([Guid]::NewGuid().ToString('N'))"
+$assetDirectory = Join-Path ([IO.Path]::GetTempPath()) "epp-assets-$([Guid]::NewGuid().ToString('N'))"
 $module = $null
 
 try {
-    # Resolve once so a branch update cannot mix scripts, templates, and provider profiles.
-    $revision = $SourceRef
-    if ($revision -notmatch '^[0-9a-fA-F]{40}$') {
-        $commit = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/commits/$([Uri]::EscapeDataString($SourceRef))" `
-            -Headers @{ 'User-Agent' = 'EPP-Setup'; Accept = 'application/vnd.github+json' } -TimeoutSec 60
-        $revision = $commit.sha
-    }
-    if ($revision -notmatch '^[0-9a-fA-F]{40}$') { throw 'GitHub did not return a valid commit ID.' }
-    $sourceBaseUri = "https://raw.githubusercontent.com/$repository/$revision/setup"
-    Write-Host "Downloading deployment tools from $repository at $revision"
+    $sourceBaseUri = ([Uri]::new($PSScriptRoot + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
+    Write-Host "Reading deployment tools from $PSScriptRoot"
 
     foreach ($file in @('support/Epp.Setup.psm1', 'support/Epp.Packages.ps1', 'support/Epp.Graph.ps1', 'providers/catalog.json', 'packages/catalog.json', 'infra/main.bicep', 'infra/resources.bicep')) {
-        $destination = Join-Path $downloadDirectory $file
+        $source = Join-Path $PSScriptRoot $file
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing local setup file: $file" }
+        if ((Get-Item -LiteralPath $source).Length -eq 0) { throw "Local setup file is empty: $file" }
+        $destination = Join-Path $assetDirectory $file
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-        Invoke-WebRequest -Uri "$sourceBaseUri/$file" -OutFile $destination -TimeoutSec 60 -MaximumRedirection 0
-        if ((Get-Item -LiteralPath $destination).Length -eq 0) { throw "GitHub returned an empty file: $file" }
+        Copy-Item -LiteralPath $source -Destination $destination
     }
 
-    $providerCatalog = Get-Content -LiteralPath (Join-Path $downloadDirectory 'providers/catalog.json') -Raw |
+    $providerCatalog = Get-Content -LiteralPath (Join-Path $assetDirectory 'providers/catalog.json') -Raw |
         ConvertFrom-Json -ErrorAction Stop
     if ($providerCatalog.schemaVersion -ne 1 -or -not @($providerCatalog.providers).Count) {
-        throw 'The downloaded provider catalog is unsupported or empty.'
+        throw 'The local provider catalog is unsupported or empty.'
     }
     $providerFiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($providerEntry in @($providerCatalog.providers)) {
         $file = [string]$providerEntry.file
         if ($file -cnotmatch '^[a-z][a-z0-9-]{1,31}\.json$' -or -not $providerFiles.Add($file)) {
-            throw 'The downloaded provider catalog contains an invalid or duplicate file.'
+            throw 'The local provider catalog contains an invalid or duplicate file.'
         }
         $relativePath = "providers/$file"
-        $destination = Join-Path $downloadDirectory $relativePath
-        Invoke-WebRequest -Uri "$sourceBaseUri/$relativePath" -OutFile $destination -TimeoutSec 60 -MaximumRedirection 0
-        if ((Get-Item -LiteralPath $destination).Length -eq 0) { throw "GitHub returned an empty file: $relativePath" }
+        $source = Join-Path $PSScriptRoot $relativePath
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing local setup file: $relativePath" }
+        if ((Get-Item -LiteralPath $source).Length -eq 0) { throw "Local setup file is empty: $relativePath" }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $assetDirectory $relativePath)
     }
 
-    $module = Import-Module (Join-Path $downloadDirectory 'support/Epp.Setup.psm1') -PassThru -Force
-    Invoke-EppSetup @arguments -AssetDirectory $downloadDirectory -SourceBaseUri $sourceBaseUri
+    $module = Import-Module (Join-Path $assetDirectory 'support/Epp.Setup.psm1') -PassThru -Force
+    Invoke-EppSetup @arguments -AssetDirectory $assetDirectory -SourceBaseUri $sourceBaseUri
 }
 finally {
     try {
@@ -152,11 +145,11 @@ finally {
         Write-Warning "Could not unload the temporary EPP helper: $($_.Exception.Message)" -WarningAction Continue
     }
     try {
-        if (Test-Path -LiteralPath $downloadDirectory) {
-            Remove-Item -LiteralPath $downloadDirectory -Recurse -Force -ErrorAction Stop
+        if (Test-Path -LiteralPath $assetDirectory) {
+            Remove-Item -LiteralPath $assetDirectory -Recurse -Force -ErrorAction Stop
         }
     }
     catch {
-        Write-Warning "Could not remove temporary downloads at '$downloadDirectory': $($_.Exception.Message)" -WarningAction Continue
+        Write-Warning "Could not remove temporary setup assets at '$assetDirectory': $($_.Exception.Message)" -WarningAction Continue
     }
 }

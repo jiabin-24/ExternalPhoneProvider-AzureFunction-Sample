@@ -80,19 +80,22 @@ You configure the authentication method policy in step 4.
 
 3. If this is your first time, select No storage account required, choose your subscription, and then select Apply.
 
-4. Download and review the setup script. Replace the repository and source-version placeholders with the values supplied by your provider in step 1:
+4. Check out the complete repository and review its setup script and provider configuration. Replace the placeholders with the values supplied by your provider in step 1:
 
     ```powershell
     $repository = '<provider-organization>/<provider-repository>'
     $revision = '<provider-tested-commit-id>'
-    Invoke-WebRequest `
-        -Uri "https://raw.githubusercontent.com/$repository/$revision/setup/Setup-Epp.ps1" -OutFile .\Setup-Epp.ps1
+    git clone "https://github.com/$repository.git" .\provider-integration
+    if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+    Set-Location .\provider-integration
+    git checkout --detach $revision
+    if ($LASTEXITCODE -ne 0) { throw 'Source revision checkout failed.' }
     ```
 
 5. Run the script. Replace the provider ID, runtime, and package download URL with your provider's values. Use the HTTPS download URL for your provider's published Function ZIP package.
 
     ```powershell
-    .\Setup-Epp.ps1 -SourceRepository $repository -SourceRef $revision `
+    .\setup\Setup-Epp.ps1 -SourceRepository $repository `
         -Provider '<provider-id>' -Language '<runtime>' `
         -PackagePath '<package-download-url>'
     ```

@@ -9,11 +9,11 @@ JavaScript is the default.
 
 ## Quick start
 
-**[Start onboarding: download and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script)**
+**[Start onboarding: check out and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script)**
 
 Guided setup creates your application registration, deploys the Azure resources, and configures
 the endpoint. Check the [required access and tools](docs/en-us/GETTING-STARTED.md#1-get-ready) first,
-then follow the download-and-run instructions. The guide continues with provider authorization,
+then follow the checkout-and-run instructions. The guide continues with provider authorization,
 testing, and activation.
 
 ## Features
@@ -48,7 +48,7 @@ confirm recipient delivery separately.
 Follow the **[deployment guide](docs/en-us/GETTING-STARTED.md)**:
 
 1. [Prepare access, tools, and budget](docs/en-us/GETTING-STARTED.md#1-get-ready).
-2. [Download and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
+2. [Check out and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
 3. [Authorize the provider and test](docs/en-us/GETTING-STARTED.md#3-connect-your-provider-and-test).
 4. [Activate and hand over](docs/en-us/GETTING-STARTED.md#4-activate-and-hand-over).
 

@@ -27,18 +27,18 @@ Telesign**，用于短信和语音。在正式使用之前，先在测试环境�
 <a id="3-run-guided-setup"></a>
 <a id="3-download-and-run-the-setup-script"></a>
 <a id="2-download-and-run-the-setup-script"></a>
-## 2. 下载并运行设置脚本
+## 2. 检出仓库并运行设置脚本
 
 首先确认[所需访问权限和工具](#1-get-ready)。
-在私有工作文件夹中打开 PowerShell 并下载启动脚本：
+在私有工作文件夹中打开 PowerShell 并克隆完整仓库：
 
 ```powershell
-Invoke-WebRequest `
-    -Uri 'https://raw.githubusercontent.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/main/setup/Setup-Epp.ps1' `
-    -OutFile .\Setup-Epp.ps1
+git clone https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample.git
+if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+Set-Location .\ExternalPhoneProvider-AzureFunction-Sample\setup
 ```
 
-检查下载的脚本，然后运行：
+检查本地脚本和提供商配置后运行；流水线可直接使用 Agent 已检出的仓库：
 
 ```powershell
 .\Setup-Epp.ps1

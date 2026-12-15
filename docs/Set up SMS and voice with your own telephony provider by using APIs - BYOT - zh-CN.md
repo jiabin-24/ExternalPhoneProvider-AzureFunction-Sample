@@ -72,19 +72,22 @@ BYOT 使用您 Azure 订阅中的 Azure Function 连接 Microsoft Entra 与电�
 1. 登录 Azure 门户，选择顶部工具栏中的 Cloud Shell 图标（\>\_）。也可以直接访问 [https://shell.azure.com](https://shell.azure.com)。
 2. 选择 PowerShell。如果 Cloud Shell 在 Bash 模式下打开，请在工具栏中选择“切换到 PowerShell”。
 3. 首次使用时，选择“不需要存储账户”，选择订阅，然后选择“应用”。
-4. 下载并检查设置脚本。将仓库和源代码版本占位符替换为步骤 1 中提供商给出的值：
+4. 检出完整仓库，检查本地设置脚本和提供商配置。将仓库和源代码版本占位符替换为步骤 1 中提供商给出的值：
 
     ```powershell
     $repository = '<provider-organization>/<provider-repository>'
     $revision = '<provider-tested-commit-id>'
-    Invoke-WebRequest `
-        -Uri "https://raw.githubusercontent.com/$repository/$revision/setup/Setup-Epp.ps1" -OutFile .\Setup-Epp.ps1
+    git clone "https://github.com/$repository.git" .\provider-integration
+    if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+    Set-Location .\provider-integration
+    git checkout --detach $revision
+    if ($LASTEXITCODE -ne 0) { throw 'Source revision checkout failed.' }
     ```
 
 5. 运行脚本。将提供商 ID、运行时和软件包下载 URL 替换为提供商给出的值。使用提供商已发布 Function ZIP 软件包的 HTTPS 下载 URL。
 
     ```powershell
-    .\Setup-Epp.ps1 -SourceRepository $repository -SourceRef $revision `
+    .\setup\Setup-Epp.ps1 -SourceRepository $repository `
         -Provider '<provider-id>' -Language '<runtime>' `
         -PackagePath '<package-download-url>'
     ```

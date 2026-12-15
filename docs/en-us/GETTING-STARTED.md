@@ -24,18 +24,19 @@ Setup can install Bicep after confirmation.
 <a id="2-let-guided-setup-create-your-application"></a>
 <a id="3-run-guided-setup"></a>
 <a id="3-download-and-run-the-setup-script"></a>
-## 2. Download and run the setup script
+<a id="2-download-and-run-the-setup-script"></a>
+## 2. Check out and run the setup script
 
 First confirm the [required access and tools](#1-get-ready).
-Open PowerShell in a private working folder and download the launcher:
+Open PowerShell in a private working folder and clone the complete repository:
 
 ```powershell
-Invoke-WebRequest `
-    -Uri 'https://raw.githubusercontent.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/main/setup/Setup-Epp.ps1' `
-    -OutFile .\Setup-Epp.ps1
+git clone https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample.git
+if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+Set-Location .\ExternalPhoneProvider-AzureFunction-Sample\setup
 ```
 
-Review the downloaded script, then run it:
+Review the local script and provider configuration, then run it. Pipeline agents can use their existing checkout:
 
 ```powershell
 .\Setup-Epp.ps1

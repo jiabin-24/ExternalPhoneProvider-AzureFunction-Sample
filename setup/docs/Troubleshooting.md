@@ -208,7 +208,7 @@ success. Persistent publication failure closes public ingress; resolve the failu
 ## Setup revision recovery
 
 Keep the failing source revision, error, and application client ID before updating the launcher.
-Align `-SourceRepository` and `-SourceRef` with the reviewed source, then rerun using the original
+Check out the reviewed source and confirm the local provider configuration, then rerun using the original
 application, resource prefix, plan, and provider. See [source versioning](README.md#source-versioning).
 
 | Symptom | Recovery |

@@ -25,6 +25,7 @@ Provider-owned forks use this same launcher; see
 ## Prerequisites
 
 - **PowerShell 7+** or Azure Cloud Shell in PowerShell mode.
+- **Git** to clone the repository, unless a complete checkout is already available.
 - **Azure CLI 2.60.0+ for FC1** or **2.48.1+ for EP1**, with a customer-tenant user login
   in Azure public cloud.
 - Network access to GitHub, Azure, Microsoft Graph, Key Vault, and Function deployment endpoints.
@@ -86,12 +87,12 @@ a dedicated application. Coordinate certificate continuity when sharing an appli
 <a id="step-2---download-and-run-one-script"></a>
 ## Run setup
 
-Download the launcher into a private working folder:
+Clone the complete repository into a private working folder:
 
 ```powershell
-Invoke-WebRequest `
-    -Uri 'https://raw.githubusercontent.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/main/setup/Setup-Epp.ps1' `
-    -OutFile .\Setup-Epp.ps1
+git clone https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample.git
+if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+Set-Location .\ExternalPhoneProvider-AzureFunction-Sample\setup
 ```
 
 Review it, then run:
@@ -185,7 +186,7 @@ identify the endpoint ready for validation.
 
 For a new deployment, choose **Create a new application** during guided setup. The name defaults
 to **EPP Application**, and creation occurs after you approve the deployment plan.
-Follow the [download-and-run instructions](../../docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
+Follow the [checkout-and-run instructions](../../docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
 
 For an existing registration, supply its **Application (client) ID**.
 Unattended setup requires an existing `-ApplicationId`.
@@ -341,7 +342,7 @@ For deliberate replacement, use `-CertificateAction Replace` instead.
 | `-InstallPrerequisites` | Authorize installation of a missing Azure CLI Bicep component |
 | `-OutputDirectory` | Private output folder; default is `epp-output` beside the launcher |
 | `-PassThru` | Return the structured deployment result in addition to saving it |
-| `-SourceRepository`, `-SourceRef`, `-PackageReleaseTag` | Pin [source and packages](#source-versioning) |
+| `-SourceRepository`, `-PackageReleaseTag` | Select [package releases](#source-versioning); setup configuration always comes from the local checkout |
 | `-PackagePath` | Deploy a ready-to-run ZIP from a local path or public HTTPS URL without GitHub release lookup or checksum comparison |
 | `-ProviderEnvironment` | Dictionary of declared **non-secret** provider inputs; required inputs are collected before approval, and reruns preserve their current values |
 
@@ -353,9 +354,15 @@ See [API-key credential handoff](../../docs/en-us/Telephony%20provider%20guide-%
 
 ## Source versioning
 
-Defaults are `-SourceRepository Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample` and
-`-SourceRef main`. Setup resolves one commit for its supporting scripts, Bicep templates,
-catalogs, and profiles.
+Setup reads supporting scripts, Bicep templates, catalogs, and profiles from the directory
+containing `Setup-Epp.ps1`. Local edits are used immediately, with no GitHub setup downloads.
+Pipeline agents must check out the complete repository before running the launcher. Setup stages
+a temporary copy for compilation and leaves checkout files unchanged. The summary records the
+local source directory and `sourceRevision: local`; retain the checkout commit and any local edits
+with your deployment records. `-SourceRef` is not a launcher parameter.
+
+`-SourceRepository` defaults to `Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample` and
+is used only for package release lookup when `-PackagePath` is omitted.
 
 Packages come from stable [GitHub releases](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/releases):
 
@@ -368,10 +375,10 @@ Packages come from stable [GitHub releases](https://github.com/Azure-Samples/Ext
 Each release contains `released-package.zip` and `SHA256SUMS.txt`. Setup verifies the ZIP
 against the checksum from the same release.
 
-For a repeatable deployment, pin a reviewed full commit SHA with `-SourceRef` and an exact
-matching language tag with `-PackageReleaseTag`. Use the values recorded in the deployment summary.
-To deploy custom source, publish a reviewed public fork and matching stable package release,
-then select that repository, source commit, and release.
+For a repeatable deployment, check out a reviewed commit and select an exact matching language
+tag with `-PackageReleaseTag`, or supply a locally built ZIP using `-PackagePath`.
+The checkout need not be public. GitHub package release lookup remains anonymous; use a local ZIP
+for packages from private repositories.
 
 ### Use a ZIP directly
 
@@ -379,10 +386,10 @@ Supply a local ZIP or a public HTTPS URL instead of selecting a GitHub release:
 
 ```powershell
 # Tenant, subscription, and application selection remain interactive.
-.\Setup-Epp.ps1 -SourceRef byot -Language javascript `
+.\Setup-Epp.ps1 -Language javascript `
     -PackagePath '.\released-package-byot.zip'
 
-.\Setup-Epp.ps1 -SourceRef byot -Language javascript `
+.\Setup-Epp.ps1 -Language javascript `
     -PackagePath 'https://downloads.contoso.com/released-package-byot.zip'
 ```
 
@@ -394,7 +401,7 @@ and dependencies, not a source archive.
 `-PackagePath` cannot be combined with `-PackageReleaseTag`. It skips GitHub release lookup
 and checksum comparison, but still validates the archive and records its hash. The plan
 identifies that hash as unverified; the saved summary sets `packageChecksumVerified` to `false`.
-Setup stages the ZIP before approval and still downloads setup assets from `SourceRef`.
+Setup stages the ZIP before approval and reads setup assets from the local checkout.
 Omitting `-PackagePath` retains the existing release selection and checksum verification.
 
 ## Read the deployment summary

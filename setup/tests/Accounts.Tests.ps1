@@ -334,10 +334,18 @@ exit $ExitCode
             Location = 'westus2'; ResourcePrefix = 'unit'; Language = 'javascript'; ServicePlan = 'FC1'
             Provider = 'soprano'; EndpointRegion = 'global'; OutputDirectory = $Directory
             AssetDirectory = $ModulePath
-            SourceBaseUri = "https://raw.githubusercontent.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/$('a' * 40)/setup"
+            SourceBaseUri = ([Uri]::new($ModulePath + [IO.Path]::DirectorySeparatorChar)).AbsoluteUri
         }
         $applicationId = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
         $setup.ApplicationId = $applicationId
+        $localSourceUri = $setup.SourceBaseUri
+        foreach ($invalidSource in @('not-a-uri', 'https://example.test/setup', ([Uri]::new((Join-Path $Directory 'missing-source'))).AbsoluteUri)) {
+            $setup.SourceBaseUri = $invalidSource
+            Reset-TestState
+            Assert-Throws { Invoke-EppSetup @setup } 'local checkout or one commit-pinned source repository'
+            Assert ($script:Calls.Count -eq 0 -and $script:ContextCalls -eq 0) 'Reject invalid source locations before account access.'
+        }
+        $setup.SourceBaseUri = $localSourceUri
         Reset-TestState @($a, $b) @($tenantA, $subB)
         Assert-Throws { Invoke-EppSetup @setup -ForceAuthentication } '^preflight-boundary$'
         Assert ($script:Messages[0].Trim() -ceq 'External Phone Provider (EPP) setup') 'Spell out EPP before account selection introduces the acronym.'
@@ -345,6 +353,7 @@ exit $ExitCode
         Assert (($script:Prompts -join ',') -ceq 'Azure tenant number or name [1],Azure subscription number or name [1]') 'Account selection must run while explicit application and region inputs skip their pickers.'
         Assert ($script:ContextInputs.TenantId -ceq $tenantA -and $script:ContextInputs.SubscriptionId -ceq $subB -and
             $script:ContextInputs.ApplicationId -ceq $applicationId -and $script:ForceAuthentication) 'Forward the selected IDs and authentication choice to existing preflight.'
+        Assert ($script:ContextInputs.SourceRevision -ceq 'local' -and $script:ContextInputs.SourceBaseUri -ceq $localSourceUri) 'Record local source without claiming a pinned commit.'
         Reset-TestState @($a) @('0')
         $result = Invoke-EppSetup @setup
         Assert ($null -eq $result -and $script:ContextCalls -eq 0 -and $script:Prompts.Count -eq 1) 'Cancellation must stop before remaining inputs, Graph sign-in, or deployment.'

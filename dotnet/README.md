@@ -94,7 +94,7 @@ try {
 
 ## 4. 为部署脚本补齐阿里云配置
 
-当前 [提供商目录](../setup/providers/catalog.json) 没有阿里云条目。[Setup-Epp.ps1](../setup/Setup-Epp.ps1) 会从指定的**公开 GitHub 仓库和提交**下载配置，不会读取工作区中未提交的提供商文件。因此首次部署前，需要在你控制的公开仓库中完成以下配置并推送。只提交非敏感配置，不要提交 AccessKey、私钥或本地设置。
+当前 [提供商目录](../setup/providers/catalog.json) 没有阿里云条目。首次部署前，在本地仓库中完成以下配置。[Setup-Epp.ps1](../setup/Setup-Epp.ps1) 直接读取其所在 `setup` 目录，无需先提交或推送；流水线同样读取 Agent 检出的文件。配置中不要放入 AccessKey、私钥或本地设置。
 
 1. 在 `setup\providers\catalog.json` 的 `providers` 数组中追加下面的对象，保留现有条目：
 
@@ -139,15 +139,13 @@ try {
 
    `voiceEndpoint` 仅满足共享部署脚本的配置校验，不代表支持语音。两条路由都指向阿里云中国大陆短信服务；EU 租户不要将此视为 EU 数据驻留保障，部署前确认合规要求。
 
-3. 将这两个配置文件以及匹配的代码、部署脚本提交并推送到公开仓库。保存完整提交 SHA。后续必须使用这个仓库和 SHA，不能继续使用默认上游配置。
+3. 确认这两个配置文件已保存在本地 `setup\providers`。流水线部署时，将配置、匹配代码及部署脚本一并提交，由 Agent 检出完整仓库；仓库不需要公开。
 
 ## 5. 部署到 Azure
 
 在仓库根目录替换占位符后运行；不要添加 `-ApproveDeployment`，先保留人工审批：
 
 ```powershell
-$sourceRepository = '<owner>/<public-repository>'
-$sourceRevision = '<40-character-pushed-commit-sha>'
 $tenantId = '<customer-tenant-id>'
 $subscriptionId = '<subscription-id>'
 
@@ -157,8 +155,6 @@ az account set --subscription $subscriptionId
 if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 
 .\setup\Setup-Epp.ps1 `
-    -SourceRepository $sourceRepository `
-    -SourceRef $sourceRevision `
     -TenantId $tenantId `
     -SubscriptionId $subscriptionId `
     -Provider aliyun `

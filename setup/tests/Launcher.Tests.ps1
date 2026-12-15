@@ -2,18 +2,15 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $setupDirectory = Split-Path -Parent $PSScriptRoot
-$launcher = Join-Path $setupDirectory 'Setup-Epp.ps1'
-$state = @{
-    Revision = 'a' * 40
-    Repository = 'Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample'
-    Requests = [Collections.Generic.List[string]]::new()
-}
+$directory = Join-Path ([IO.Path]::GetTempPath()) "epp-launcher-tests-$([Guid]::NewGuid().ToString('N'))"
+$checkout = Join-Path $directory 'checkout/setup'
+$launcher = Join-Path $checkout 'Setup-Epp.ps1'
+$state = @{}
 $requiredAssets = @(
     'support/Epp.Setup.psm1', 'support/Epp.Packages.ps1', 'support/Epp.Graph.ps1'
     'providers/catalog.json', 'packages/catalog.json', 'infra/main.bicep', 'infra/resources.bicep'
     'providers/telesign.json', 'providers/soprano.json', 'providers/infobip.json'
 )
-
 function Assert($Condition, [string] $Message) {
     if (-not $Condition) { throw $Message }
 }
@@ -26,52 +23,28 @@ function Assert-Throws([scriptblock] $Action, [string] $Pattern) {
     throw "Expected failure matching '$Pattern'."
 }
 function Reset-TestState {
-    $state.Requests.Clear()
-    $state.Lookups = 0; $state.Imports = 0; $state.Unloads = 0
-    $state.AssetDirectory = ''; $state.SetupArguments = $null
-    $state.Catalog = $null; $state.FailDownload = ''; $state.EmptyDownload = ''
-    $state.SetupError = ''
+    $state.Imports = 0; $state.Unloads = 0
+    $state.AssetDirectory = ''; $state.SetupArguments = $null; $state.SetupError = ''
+    $state.Repository = 'Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample'
 }
-function Invoke-RestMethod {
-    param($Uri, $Headers, $TimeoutSec)
-    Assert ($Uri -ceq "https://api.github.com/repos/$($state.Repository)/commits/review-probe") "Unexpected API request: $Uri"
-    $state.Lookups++
-    return @{ sha = $state.Revision }
-}
-function Invoke-WebRequest {
-    param($Uri, $OutFile, $TimeoutSec, $MaximumRedirection)
-    $prefix = "https://raw.githubusercontent.com/$($state.Repository)/$($state.Revision)/setup/"
-    Assert ($Uri.StartsWith($prefix, [StringComparison]::Ordinal)) 'Pin every download to the same resolved commit.'
-    Assert ($MaximumRedirection -eq 0) 'Do not follow setup asset redirects.'
-    $relative = $Uri.Substring($prefix.Length)
-    Assert ($requiredAssets -ccontains $relative) "Unexpected asset request: $relative"
-    $state.Requests.Add($relative)
-    if ($relative -ceq 'support/Epp.Setup.psm1') {
-        $state.AssetDirectory = Split-Path -Parent (Split-Path -Parent $OutFile)
-    }
-    if ($relative -ceq $state.FailDownload) { throw 'offline-download-failure' }
-    if ($relative -ceq $state.EmptyDownload) {
-        [IO.File]::WriteAllText($OutFile, '')
-    }
-    elseif ($relative -ceq 'providers/catalog.json' -and $null -ne $state.Catalog) {
-        $state.Catalog | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $OutFile -Encoding utf8NoBOM
-    }
-    else {
-        Copy-Item -LiteralPath (Join-Path $setupDirectory $relative) -Destination $OutFile
-    }
-}
+function Invoke-RestMethod { throw 'Local setup must not request GitHub.' }
+function Invoke-WebRequest { throw 'Local setup must not download assets.' }
 function Import-Module {
     param($Name, [switch] $PassThru, [switch] $Force)
     $state.Imports++
-    Assert ($Name -ceq (Join-Path $state.AssetDirectory 'support/Epp.Setup.psm1')) 'Import only the downloaded setup helper.'
+    $state.AssetDirectory = Split-Path -Parent (Split-Path -Parent $Name)
+    Assert ($state.AssetDirectory -cne $checkout) 'Stage assets without changing the checkout.'
     foreach ($asset in $requiredAssets) {
         Assert (Test-Path -LiteralPath (Join-Path $state.AssetDirectory $asset)) "Missing launcher asset: $asset"
     }
+    $catalog = Get-Content -LiteralPath (Join-Path $state.AssetDirectory 'providers/catalog.json') -Raw | ConvertFrom-Json
+    Assert (@($catalog.providers | Where-Object id -eq 'local-test').Count -eq 1) 'Read the uncommitted local catalog.'
+    Assert ((Get-Content -LiteralPath (Join-Path $state.AssetDirectory 'providers/local-test.json') -Raw).Trim() -ceq '{"local":true}') 'Stage the locally added provider profile.'
     return [pscustomobject]@{ Name = 'OfflineSetupProbe' }
 }
 function Remove-Module {
     param($ModuleInfo, $ErrorAction)
-    Assert ($ModuleInfo.Name -ceq 'OfflineSetupProbe') 'Only unload the temporary setup helper.'
+    Assert ($ModuleInfo.Name -ceq 'OfflineSetupProbe') 'Only unload the staged helper.'
     $state.Unloads++
 }
 function Invoke-EppSetup {
@@ -81,79 +54,86 @@ function Invoke-EppSetup {
         $SourceRepository, $AssetDirectory, $SourceBaseUri, $ProviderEnvironment, $PackagePath, [switch] $PassThru
     )
     $state.SetupArguments = @{} + $PSBoundParameters
-    Assert ($SourceRepository -ceq $state.Repository -and $AssetDirectory -ceq $state.AssetDirectory) 'Preserve the selected source repository and downloaded assets.'
-    Assert ($SourceBaseUri -ceq "https://raw.githubusercontent.com/$($state.Repository)/$($state.Revision)/setup") 'Forward the resolved commit to the helper.'
+    Assert ($SourceRepository -ceq $state.Repository -and $AssetDirectory -ceq $state.AssetDirectory) 'Preserve package repository and staged local assets.'
+    Assert (([Uri]$SourceBaseUri).IsFile -and ([Uri]$SourceBaseUri).LocalPath.TrimEnd([IO.Path]::DirectorySeparatorChar) -ceq $checkout) 'Record the checkout as the setup source.'
     if ($state.SetupError) { throw $state.SetupError }
     if ($PassThru) { return [pscustomobject]@{ Marker = 'completed' } }
 }
 function Assert-Cleanup {
-    Assert (-not (Test-Path -LiteralPath $state.AssetDirectory)) 'Remove temporary assets on success or failure.'
+    if ($state.AssetDirectory) { Assert (-not (Test-Path -LiteralPath $state.AssetDirectory)) 'Remove staged assets on success or failure.' }
     Assert ($state.Unloads -eq $state.Imports) 'Unload the helper whenever it was imported.'
+    Assert (Test-Path -LiteralPath $launcher) 'Preserve the local checkout.'
 }
-
 $parameters = @{
     TenantId = '11111111-1111-1111-1111-111111111111'
     SubscriptionId = '22222222-2222-2222-2222-222222222222'
     ApplicationId = '33333333-3333-3333-3333-333333333333'
 }
 try {
-    foreach ($repository in @('Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample', 'unit/epp-fork')) {
-        $state.Repository = $repository
+    foreach ($asset in ($requiredAssets + 'Setup-Epp.ps1')) {
+        $destination = Join-Path $checkout $asset
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $setupDirectory $asset) -Destination $destination
+    }
+    $catalogPath = Join-Path $checkout 'providers/catalog.json'
+    $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json
+    $catalog.providers += [pscustomobject]@{ id = 'local-test'; displayName = 'Local'; file = 'local-test.json' }
+    $catalogText = $catalog | ConvertTo-Json -Depth 8
+    Set-Content -LiteralPath $catalogPath -Value $catalogText
+    Set-Content -LiteralPath (Join-Path $checkout 'providers/local-test.json') -Value '{"local":true}'
+    Push-Location $directory
+    try {
         Reset-TestState
-        $result = & $launcher @parameters -SourceRepository $repository -SourceRef review-probe -Provider Telesign `
-            -PackagePath '.\provider.zip' -PassThru
-        Assert ($state.SetupArguments.PackagePath -ceq '.\provider.zip') 'Forward direct package input unchanged.'
-        Assert ($result.Marker -ceq 'completed' -and $state.SetupArguments.PassThru) 'Forward PassThru and return the helper result.'
-        foreach ($name in $parameters.Keys) {
-            Assert ($state.SetupArguments[$name] -ceq $parameters[$name]) "Forward $name unchanged."
-        }
-        Assert ($state.SetupArguments.Provider -ceq 'Telesign') 'Do not overwrite the supplied provider while downloading profiles.'
-        Assert ($state.Lookups -eq 1 -and $state.Requests.Count -eq $requiredAssets.Count) 'Resolve the branch once and download every required asset.'
+        $result = & $launcher @parameters -Provider local-test -PackagePath '.\provider.zip' -PassThru
+        Assert ($result.Marker -ceq 'completed' -and $state.SetupArguments.PassThru) 'Return the helper result.'
+        Assert ($state.SetupArguments.PackagePath -ceq '.\provider.zip' -and $state.SetupArguments.Provider -ceq 'local-test') 'Forward the package and provider unchanged.'
+        foreach ($name in $parameters.Keys) { Assert ($state.SetupArguments[$name] -ceq $parameters[$name]) "Forward $name unchanged." }
         Assert-Cleanup
 
         Reset-TestState
-        $result = & $launcher @parameters -SourceRepository $repository -SourceRef $state.Revision
-        Assert ($null -eq $result -and -not $state.SetupArguments.ContainsKey('Provider')) 'Preserve omitted provider selection without emitting a default result.'
-        Assert (-not $state.SetupArguments.ContainsKey('PackagePath')) 'Preserve default release-based setup when no direct package is supplied.'
-        Assert ($state.Lookups -eq 0 -and $state.Requests.Count -eq $requiredAssets.Count) 'Skip commit lookup for a pinned revision without skipping provider profiles.'
+        $state.Repository = 'unit/epp-fork'
+        $environment = @{ SAMPLE_SERVICE_ID = 'svc-1234' }
+        $result = & $launcher @parameters -SourceRepository $state.Repository -ProviderEnvironment $environment
+        Assert ($null -eq $result -and -not $state.SetupArguments.ContainsKey('Provider') -and -not $state.SetupArguments.ContainsKey('PackagePath')) 'Preserve omitted provider and default release selection.'
+        Assert ($state.SetupArguments.ProviderEnvironment.SAMPLE_SERVICE_ID -ceq 'svc-1234') 'Forward non-secret settings.'
         Assert-Cleanup
-    }
 
-    foreach ($files in @(@('../escape.json'), @('Telesign.json'), @('telesign.json', 'telesign.json'))) {
-        Reset-TestState
-        $state.Catalog = @{
-            schemaVersion = 1
-            providers = @($files | ForEach-Object { @{ file = $_ } })
+        foreach ($invalidCatalog in @('not-json', '{"schemaVersion":2,"providers":[{"file":"telesign.json"}]}', '{"schemaVersion":1,"providers":[]}')) {
+            Reset-TestState
+            Set-Content -LiteralPath $catalogPath -Value $invalidCatalog
+            Assert-Throws { & $launcher @parameters } 'ConvertFrom-Json|JSON|unsupported or empty'
+            Assert ($state.Imports -eq 0) 'Reject malformed or unsupported catalogs before importing helpers.'
+            Assert-Cleanup
         }
-        Assert-Throws {
-            & $launcher @parameters -SourceRepository $state.Repository -SourceRef $state.Revision
-        } 'invalid or duplicate file'
-        Assert ($state.Imports -eq 0) 'Reject invalid catalog filenames before importing executable helpers.'
+        foreach ($files in @(@('../escape.json'), @('Telesign.json'), @('telesign.json', 'telesign.json'))) {
+            Reset-TestState
+            @{ schemaVersion = 1; providers = @($files | ForEach-Object { @{ file = $_ } }) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $catalogPath
+            Assert-Throws { & $launcher @parameters } 'invalid or duplicate file'
+            Assert ($state.Imports -eq 0) 'Validate the catalog before importing executable helpers.'
+            Assert-Cleanup
+        }
+        Set-Content -LiteralPath $catalogPath -Value $catalogText
+        foreach ($asset in @('support/Epp.Graph.ps1', 'providers/local-test.json')) {
+            $path = Join-Path $checkout $asset
+            $content = [IO.File]::ReadAllText($path)
+            try {
+                Reset-TestState
+                Remove-Item -LiteralPath $path
+                Assert-Throws { & $launcher @parameters } 'Missing local setup file'
+                Assert ($state.Imports -eq 0) 'Do not import incomplete local assets.'
+                Assert-Cleanup
+                [IO.File]::WriteAllText($path, '')
+                Assert-Throws { & $launcher @parameters } 'Local setup file is empty'
+                Assert-Cleanup
+            }
+            finally { [IO.File]::WriteAllText($path, $content) }
+        }
+        Reset-TestState
+        $state.SetupError = 'offline-setup-failure'
+        Assert-Throws { & $launcher @parameters } 'offline-setup-failure'
         Assert-Cleanup
     }
-    foreach ($failure in @('download', 'empty', 'setup')) {
-        Reset-TestState
-        switch ($failure) {
-            download { $state.FailDownload = 'support/Epp.Graph.ps1'; $pattern = 'offline-download-failure' }
-            empty { $state.EmptyDownload = 'providers/soprano.json'; $pattern = 'empty file' }
-            setup { $state.SetupError = 'offline-setup-failure'; $pattern = 'offline-setup-failure' }
-        }
-        Assert-Throws {
-            & $launcher @parameters -SourceRepository $state.Repository -SourceRef $state.Revision
-        } $pattern
-        Assert ($state.Imports -eq $(if ($failure -eq 'setup') { 1 } else { 0 })) 'Do not invoke setup after an incomplete download.'
-        Assert-Cleanup
-    }
-    Reset-TestState
-    $environment = @{ SAMPLE_SERVICE_ID = 'svc-1234' }
-    $null = & $launcher @parameters -SourceRepository $state.Repository -SourceRef $state.Revision `
-        -Provider Telesign -ProviderEnvironment $environment
-    Assert ($state.Lookups -eq 0 -and $state.SetupArguments.ProviderEnvironment.SAMPLE_SERVICE_ID -ceq $environment.SAMPLE_SERVICE_ID) 'Forward declared non-secret input to the generic helper without changing catalog downloads.'
-    Assert-Cleanup
-    Write-Host 'Pinned downloads, provider profiles, environment forwarding, PassThru, catalog guards, and cleanup checks passed.'
+    finally { Pop-Location }
+    Write-Host 'Local checkout, provider edits, package forwarding, catalog guards, and cleanup checks passed.'
 }
-finally {
-    if ($state.AssetDirectory -and (Test-Path -LiteralPath $state.AssetDirectory)) {
-        Remove-Item -LiteralPath $state.AssetDirectory -Recurse -Force
-    }
-}
+finally { Remove-Item -LiteralPath $directory -Recurse -Force }

@@ -19,7 +19,7 @@ You build step 3. Everything else is already done for you.
 
 When you finish this guide, you will have:
 
-- A public GitHub fork containing your adapter, provider profile, and tests.
+- A repository containing your adapter, provider profile, and tests, accessible to your customers.
 - Published Function packages (ZIP files) for each runtime you implemented.
 - Customer instructions that include your repository, a fixed source version, your provider ID, the runtime, the package download URL, and how to authorize with your service.
 
@@ -32,7 +32,7 @@ When you finish this guide, you will have:
 
 ## 1. Create your repository
 
-1. Fork [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample) from the latest `main` into a **public GitHub repository** in your organization. Keep your implementation and customer releases in this fork. You don't need to merge anything back to the original repository.
+1. Create your repository from the latest `main` of [ExternalPhoneProvider-AzureFunction-Sample](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample). Keep your implementation and customer releases there; no upstream merge is required. Customers need checkout access, not a public repository. For private packages, distribute a trusted local ZIP and use `-PackagePath`.
 2. Enable GitHub Actions in your fork.
 3. Allow the package workflow's `contents: write` permission, according to your organization's policy. The workflow needs this permission to publish releases.
 4. Use `main` for automatic builds and releases. If you release from a different branch, update the push filter and publication condition in your fork's workflow.
@@ -177,19 +177,21 @@ Share a command like this one. Replace each placeholder with your published valu
 $repository = '<provider-organization>/<provider-repository>'
 $revision   = '<commit-id>'   # The exact source version you tested (a 40-character Git commit ID)
 
-Invoke-WebRequest `
-    -Uri "https://raw.githubusercontent.com/$repository/$revision/setup/Setup-Epp.ps1" `
-    -OutFile .\Setup-Epp.ps1
+git clone "https://github.com/$repository.git" .\provider-integration
+if ($LASTEXITCODE -ne 0) { throw 'Repository checkout failed.' }
+Set-Location .\provider-integration
+git checkout --detach $revision
+if ($LASTEXITCODE -ne 0) { throw 'Source revision checkout failed.' }
 
-# Review the downloaded script before running it.
-.\Setup-Epp.ps1 -SourceRepository $repository -SourceRef $revision `
+# Review the local script and provider configuration before running it.
+.\setup\Setup-Epp.ps1 -SourceRepository $repository `
     -Provider sample -Language javascript `
     -PackagePath 'https://github.com/<provider-organization>/<provider-repository>/releases/download/<release-tag>/released-package.zip'
 ```
 
 What the values mean:
 
-- **`$revision`** pins the setup scripts to the exact version you tested. Find the commit ID on GitHub under your fork's **Commits** page.
+- **`$revision`** selects the complete checkout you tested. Setup reads configuration from that local checkout, including on pipeline agents; the repository need not be public if customers have access.
 - **`-PackagePath`** is the package to deploy. It can be the release download URL or a local file, such as `.\provider-package.zip`. The package must contain built deployment files and dependencies, not a source code archive. A URL must use HTTPS and can't contain credentials, query strings, or fragments.
   - Setup validates the archive and records its hash, but it doesn't compare checksums for direct packages. Distribute only trusted builds.
 - **`-PackageReleaseTag`** is an alternative to `-PackagePath`. It selects a release in your repository by tag. If you leave out both options, setup uses the latest matching stable release. Don't use both.
