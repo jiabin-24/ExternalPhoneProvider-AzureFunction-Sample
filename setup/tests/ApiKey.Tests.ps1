@@ -22,7 +22,7 @@ try {
         Assert ($null -eq $definition.TenantId -and $null -eq $provider.TenantId) 'API-key providers must not invent a Security Store tenant.'
         Assert (-not $provider.Settings.ContainsKey('EPP_PROVIDER_TENANT_ID') -and $provider.Languages -ceq 'javascript') 'Metadata can restrict runtimes without requiring an outbound OAuth authority.'
         Assert-Throws { Get-EppProvider -AssetDirectory $AssetDirectory -Provider Sample -EndpointRegion eu -NonInteractive } "does not support.*eu"
-        $cyot = @(Get-EppProviderCatalog -AssetDirectory $SetupDirectory)
+        $cyot = @(Get-EppProviderCatalog -AssetDirectory $SetupDirectory | Where-Object id -ne 'aliyun')
         Assert (($cyot.id | Sort-Object) -join ',' -ceq 'infobip,soprano,telesign') 'Keep CYOT onboarding providers unchanged.'
         $sid = 'svc-1234'
         $values = @{ SAMPLE_SERVICE_ID = $sid }

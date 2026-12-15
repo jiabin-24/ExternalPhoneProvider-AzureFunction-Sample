@@ -7,7 +7,7 @@ $directory = Join-Path ([IO.Path]::GetTempPath()) "epp-provider-tests-$([Guid]::
 try {
     $assets = Join-Path $directory 'assets'
     New-Item -ItemType Directory -Path (Join-Path $assets 'providers') -Force | Out-Null
-    foreach ($file in @('catalog.json', 'telesign.json', 'soprano.json', 'infobip.json')) {
+    foreach ($file in @('catalog.json', 'telesign.json', 'soprano.json', 'infobip.json', 'aliyun.json')) {
         Copy-Item -LiteralPath (Join-Path $setupDirectory 'providers' $file) -Destination (Join-Path $assets 'providers' $file)
     }
     & $module {
@@ -194,6 +194,16 @@ try {
         function script:Invoke-RestMethod { throw 'Unexpected REST call (no network allowed).' }
 
         foreach ($region in @('global', 'eu')) {
+            $aliyun = Get-EppProvider -AssetDirectory $assets -Provider Aliyun -EndpointRegion $region -NonInteractive
+            Assert ($aliyun.Id -ceq 'aliyun' -and $aliyun.AuthenticationMode -ceq 'apiKey' -and
+                $aliyun.Languages.Count -eq 1 -and $aliyun.Languages[0] -ceq 'dotnet') 'Load the bundled Aliyun API-key profile for C# only.'
+            Assert ($aliyun.Settings.EPP_PROVIDER_SMS_ENDPOINT -ceq 'https://dysmsapi.aliyuncs.com/' -and
+                $aliyun.Settings.EPP_PROVIDER_VOICE_ENDPOINT -ceq 'https://dyvmsapi.aliyuncs.com/' -and
+                $aliyun.Settings.EPP_PROVIDER_TIMEOUT_MS -ceq '1500' -and
+                $aliyun.Settings.EPP_PROVIDER_RETRY_INTERVAL_MS -ceq '0') 'Map both Aliyun routes to their channel endpoints and timing values.'
+            Assert ($aliyun.Manifest.deployment.authentication.keyVaultSecretName -ceq 'aliyun-access-key-secret' -and
+                $aliyun.Manifest.deployment.authentication.identityKeyVaultSecretName -ceq 'aliyun-access-key-id' -and
+                $null -eq $aliyun.TenantId -and -not $aliyun.Settings.ContainsKey('EPP_PROVIDER_SCOPE')) 'Reference Aliyun credentials by secret name without outbound OAuth configuration.'
             $infobip = Get-EppProvider -AssetDirectory $SetupDirectory -Provider infobip -EndpointRegion $region -NonInteractive
             $hostName = if ($region -ceq 'eu') { 'api-eu.infobip.com' } else { 'api.infobip.com' }
             Assert ($infobip.Settings.EPP_PROVIDER_VOICE_ENDPOINT -ceq "https://$hostName/tts/3/single") 'Use the single voice endpoint on both routes.'

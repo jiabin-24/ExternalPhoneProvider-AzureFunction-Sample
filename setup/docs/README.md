@@ -104,9 +104,9 @@ Review it, then run:
 1. Select the customer tenant and subscription.
 2. Choose **Create a new application**. For a rerun, select the existing application or enter its client ID.
 3. Choose an Azure region. Setup detects the tenant's EU or Global provider route.
-4. Enter or confirm the provider name: **Infobip**, **Soprano**, or **Telesign**.
+4. Enter or confirm the provider name: **Aliyun**, **Infobip**, **Soprano**, or **Telesign**.
 5. Choose the hosting plan and resource prefix. JavaScript is the default runtime; use
-   `-Language csharp` or `-Language python` to change it.
+   `-Language csharp` or `-Language python` to change it. Aliyun requires `-Language csharp` (or `dotnet`).
 6. Review [certificate handling](#encryption-certificate-selection) if the app has existing keys.
 7. Review the complete plan. Enter **Yes** or **Y** to deploy; **No**, **N**, or Enter cancels.
 
@@ -216,7 +216,8 @@ after deployment.
 ## Provider configuration
 
 Setup reads the selected profile from [providers](../providers/catalog.json). All bundled
-profiles use OAuth and supply complete HTTPS URLs for both channels.
+profiles supply complete HTTPS URLs for both channels. Telesign, Soprano, and Infobip use OAuth;
+[Aliyun](../providers/aliyun.json) uses API-key authentication and supports only the .NET runtime.
 
 | Profile field | Purpose |
 | --- | --- |
@@ -228,6 +229,12 @@ Setup maps the token tenant to `EPP_PROVIDER_TENANT_ID` and includes both provid
 the application's reviewed allowlist. The [Telesign](../providers/telesign.json),
 [Soprano](../providers/soprano.json), and [Infobip](../providers/infobip.json) profiles contain
 the values used by guided setup.
+
+Aliyun references `aliyun-access-key-id` and `aliyun-access-key-secret` in Key Vault.
+After deployment, add enabled secret versions containing the real AccessKey ID and AccessKey Secret;
+do not store credentials in the provider JSON. Both Global and EU routes use
+`https://dysmsapi.aliyuncs.com/` for SMS and `https://dyvmsapi.aliyuncs.com/` for voice,
+with a 1500 ms timeout and no retry interval. The EU route does not imply EU data residency.
 
 ### Tenant scope and Azure region recommendations
 
