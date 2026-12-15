@@ -1,14 +1,14 @@
 # C# implementation
 
-[Documentation](../docs/README.md) | [HTTP contract](../docs/CONTRACT.md) | [Settings](#environment-configuration)
+[Documentation](../docs/en-us/README.md) | [HTTP contract](../docs/en-us/CONTRACT.md) | [Settings](#environment-configuration)
 
 **.NET 10 isolated worker** implementation for Azure Functions v4.
 Guided deployment uses one provider per Function App on Linux Flex Consumption or Premium.
 
 ## Deploy the sample
 
-Follow the [deployment guide](../docs/GETTING-STARTED.md) with `-Language csharp`, then complete
-[provider authorization and endpoint validation](../docs/ONBOARDING.md#complete-provider-authentication).
+Follow the [deployment guide](../docs/en-us/GETTING-STARTED.md) with `-Language csharp`, then complete
+[provider authorization and endpoint validation](../docs/en-us/ONBOARDING.md#complete-provider-authentication).
 
 ## Develop locally
 
@@ -25,7 +25,7 @@ and Azurite, then create the local settings below.
 Keep the local host accessible only from your machine; Easy Auth runs in Azure.
 
 For deployment, [build the C# package](../TECHNICAL.md#build-zips-locally), configure
-[Easy Auth](../docs/ONBOARDING.md#manual-deployment-trust-checklist), and repeat the deployed checks.
+[Easy Auth](../docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist), and repeat the deployed checks.
 
 ## Environment configuration
 
@@ -54,7 +54,7 @@ local evaluation uses a local test key.
 
 ## Request behavior
 
-`POST /api/SendOtp` follows the [HTTP contract](../docs/CONTRACT.md#http-request).
+`POST /api/SendOtp` follows the [HTTP contract](../docs/en-us/CONTRACT.md#http-request).
 Easy Auth validates the caller in Azure. The Functions host binds `EntraSendOtpPayload` before
 the handler runs. Malformed JSON or invalid enum values can therefore produce a host-generated
 error before application logging.
@@ -84,5 +84,5 @@ See [built-in provider behavior](../TECHNICAL.md#built-in-providers) and
 | [tests](tests/) | Offline tests |
 
 To extend the sample, follow the [Telephony provider guide (BYOT)](../docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md).
-For diagnostics, verify the deployed [runtime log format](../docs/MONITORING.md#runtime-log-formats)
-and [collection configuration](../docs/APPLICATION-INSIGHTS.md#collection).
+For diagnostics, verify the deployed [runtime log format](../docs/en-us/MONITORING.md#runtime-log-formats)
+and [collection configuration](../docs/en-us/APPLICATION-INSIGHTS.md#collection).

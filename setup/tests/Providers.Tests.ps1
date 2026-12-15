@@ -461,7 +461,7 @@ try {
         Assert ($result.Contains('each channel you intend to enable')) 'Policy activation must remain an explicit per-channel choice.'
         Assert ($result.Contains('did not change the External Phone Provider policy')) 'Setup must not claim policy activation.'
         Assert ($script:Highlights -contains 'IMPORTANT: Save this output. The endpoint URL and Application (client) ID are required for policy updates.') 'Highlight the save-output reminder in yellow.'
-        Assert ($result.Contains('docs/GETTING-STARTED.md#4-connect-your-provider-and-test')) 'Link the existing provider, policy, and testing guidance from the completion output.'
+        Assert ($result.Contains('docs/en-us/GETTING-STARTED.md#3-connect-your-provider-and-test')) 'Link the existing provider, policy, and testing guidance from the completion output.'
         Assert ($result.Contains("access-token tenant '$($configuration.AccessTokenScopeTenant)'") -and
             $result.Contains($configuration.Settings.EPP_PROVIDER_SCOPE)) 'OAuth handoff must name the target tenant and scope.'
     } $setupDirectory $directory

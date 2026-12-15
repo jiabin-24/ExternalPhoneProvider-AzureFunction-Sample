@@ -98,7 +98,7 @@ function Get-EppServicePlan {
 
     Write-Host "`nService plan selection" -ForegroundColor Cyan
     Write-Host 'Review estimated Azure hosting and provider costs:'
-    Write-Host 'https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/COST-CALCULATOR.md'
+    Write-Host 'https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/en-us/COST-CALCULATOR.md'
     Write-Host 'Flex Consumption has a free usage grant, not a zero-cost guarantee. Additional usage, Key Vault, storage, and telemetry can incur charges.'
     return Select-EppOption -Entries @(
         @{ id = 'FC1'; displayName = 'Flex Consumption FC1 (free grant, cold starts)' }
@@ -1835,7 +1835,7 @@ function Show-EppDeploymentResult {
     Write-Host $Inputs.ApplicationId -ForegroundColor Yellow
     Write-Host '   The setup script did not change the External Phone Provider policy.'
     Write-Host '   Policy configuration and validation guidance:'
-    Write-Host '   https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/GETTING-STARTED.md#4-connect-your-provider-and-test'
+    Write-Host '   https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/en-us/GETTING-STARTED.md#3-connect-your-provider-and-test'
 }
 
 function Get-EppServicePrincipal {

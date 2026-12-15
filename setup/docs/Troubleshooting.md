@@ -1,6 +1,6 @@
 # Troubleshoot setup and delivery
 
-[Documentation](../../docs/README.md) | [Setup reference](README.md) | [Deployment guide](../../docs/GETTING-STARTED.md)
+[Documentation](../../docs/en-us/README.md) | [Setup reference](README.md) | [Deployment guide](../../docs/en-us/GETTING-STARTED.md)
 
 Start with the failed stage. Keep the error and deployment summary, and reuse the original
 deployment inputs when retrying.
@@ -28,7 +28,7 @@ and raw provider responses.
 
 | Symptom | Check |
 | --- | --- |
-| Provider offer or configuration unavailable | Confirm [provider availability and access](../../docs/ONBOARDING.md#before-deployment) with the provider or Microsoft support. |
+| Provider offer or configuration unavailable | Confirm [provider availability and access](../../docs/en-us/ONBOARDING.md#before-deployment) with the provider or Microsoft support. |
 | Setup succeeded but no delivery | Complete provider authorization, endpoint validation, and policy activation as separate steps. |
 | `401` or `403` before invocation | Check Easy Auth issuer, audience, caller allowlist, and network access. Keep authentication enabled. |
 | `400` after a provider call | Inspect the correlated provider status. Provider `401`/`403` means outbound authorization failed. |
@@ -37,10 +37,10 @@ and raw provider responses.
 | `502` with `credential_unavailable` in logs | Check [OAuth credential acquisition](#provider-credential-acquisition-fails). |
 | Timeout or `504` | Check the provider outcome before retrying; the request might already have been accepted. |
 | Provider acceptance without receipt | Request delivery evidence from the provider and confirm the intended recipient/channel. |
-| Missing requests or application events | Verify [collection](../../docs/APPLICATION-INSIGHTS.md) and the [runtime log format](../../docs/MONITORING.md#runtime-log-formats). |
+| Missing requests or application events | Verify [collection](../../docs/en-us/APPLICATION-INSIGHTS.md) and the [runtime log format](../../docs/en-us/MONITORING.md#runtime-log-formats). |
 | Missing expiry notification | Verify certificate contacts, the independent renewal reminder, and the notification route. |
 
-Complete the [endpoint checks](../../docs/ONBOARDING.md#validate-the-deployed-endpoint)
+Complete the [endpoint checks](../../docs/en-us/ONBOARDING.md#validate-the-deployed-endpoint)
 before activating the endpoint.
 
 ## Recover without destructive cleanup
@@ -198,7 +198,7 @@ Use the `-python` release with **Python 3.11**. Its dependencies are under
 
 ### Publication completes but the Function is unavailable
 
-Check [host and worker logs](../../docs/APPLICATION-INSIGHTS.md#single-region) for loading or
+Check [host and worker logs](../../docs/en-us/APPLICATION-INSIGHTS.md#single-region) for loading or
 registration errors. Upload success alone is not startup success.
 
 FC1 uses One Deploy; EP1 uses managed-identity run-from-package from private Blob storage.
@@ -223,7 +223,7 @@ After recovery, confirm the approved provider allowlist, package startup, and en
 
 ## Multi-region troubleshooting
 
-Use the [multi-region resiliency guide](../../docs/MULTI-REGION-RESILIENCY.md) to review both Front Door and its origins.
+Use the [multi-region resiliency guide](../../docs/en-us/MULTI-REGION-RESILIENCY.md) to review both Front Door and its origins.
 
 | Symptom | Check |
 | --- | --- |
@@ -251,8 +251,8 @@ Check:
 4. `EPP_PROVIDER_TENANT_ID` and `EPP_PROVIDER_SCOPE` match the selected profile.
 5. The provider has authorized the application and account.
 
-Use the [OAuth handoff](../../docs/ONBOARDING.md#complete-provider-authentication) and the safe
-[AADSTS diagnostics](../../docs/LOGGING.md#credential-diagnostics).
+Use the [OAuth handoff](../../docs/en-us/ONBOARDING.md#complete-provider-authentication) and the safe
+[AADSTS diagnostics](../../docs/en-us/LOGGING.md#credential-diagnostics).
 Restart after configuration changes and verify a controlled live request.
 
 Credential acquisition has a 5-second budget. `EPP_PROVIDER_TIMEOUT_MS` controls the subsequent
@@ -260,13 +260,13 @@ provider HTTP call. Evaluation returns before this work and therefore cannot val
 
 ## The endpoint returns 401 or live delivery fails
 
-Before invocation, check the [Easy Auth configuration](../../docs/ONBOARDING.md#manual-deployment-trust-checklist).
+Before invocation, check the [Easy Auth configuration](../../docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist).
 Use the authorized Microsoft caller; keep the caller allowlist and authentication enabled.
 
-After invocation, inspect [correlated application events](../../docs/MONITORING.md#application-events).
+After invocation, inspect [correlated application events](../../docs/en-us/MONITORING.md#application-events).
 Check the selected channel URL and provider account access. Provider `401`/`403` maps to endpoint
 `400`; an explicit provider block maps to `422`.
 
-Repeat [evaluation and controlled live checks](../../docs/ONBOARDING.md#validate-the-deployed-endpoint)
+Repeat [evaluation and controlled live checks](../../docs/en-us/ONBOARDING.md#validate-the-deployed-endpoint)
 after fixing the cause. Activate the endpoint through the
 [Microsoft Entra configuration procedure](README.md#activate-the-endpoint) after validation.

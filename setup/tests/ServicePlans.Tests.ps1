@@ -85,7 +85,7 @@ try {
         $script:Answers.Enqueue('2')
         Assert ((Get-EppServicePlan).id -ceq 'EP1') 'Option 2 must select Premium.'
         Assert (($script:Messages -join "`n") -match 'Service plan selection') 'The selection section must have its requested heading.'
-        Assert (($script:Messages -join "`n").Contains('https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/COST-CALCULATOR.md')) 'Link the repository cost estimator at plan selection.'
+        Assert (($script:Messages -join "`n").Contains('https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/blob/main/docs/en-us/COST-CALCULATOR.md')) 'Link the repository cost estimator at plan selection.'
         Assert ($script:Calls.Count -eq 0) 'Selecting a plan must not contact Azure.'
 
         $inputs = @{

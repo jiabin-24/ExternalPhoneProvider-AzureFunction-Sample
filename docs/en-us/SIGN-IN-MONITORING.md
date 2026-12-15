@@ -67,7 +67,7 @@ different export setup from workforce tenants.
    Keep the application's client ID for later filters.
 4. In **Authentication Details**, review each method, step result, and policy context.
 
-![Microsoft Entra ID sign-in Activity Details with Authentication Details selected and two Previously satisfied steps marked true](images/sign-in-monitoring/sign-in-activity-details-authentication.png)
+![Microsoft Entra ID sign-in Activity Details with Authentication Details selected and two Previously satisfied steps marked true](../images/sign-in-monitoring/sign-in-activity-details-authentication.png)
 
 *Microsoft Entra ID example from
 [Microsoft's activity-details instructions](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/concept-sign-in-log-activity-details#authentication-details).
@@ -102,7 +102,7 @@ Then:
 4. Select the categories needed for the monitors below.
 5. Save, reopen the setting, and confirm the destination.
 
-![Microsoft Entra admin center showing Monitoring and health, Diagnostic settings, and Add diagnostic setting highlighted](images/sign-in-monitoring/diagnostic-settings-start.png)
+![Microsoft Entra admin center showing Monitoring and health, Diagnostic settings, and Add diagnostic setting highlighted](../images/sign-in-monitoring/diagnostic-settings-start.png)
 
 *Microsoft Entra admin center example from
 [Microsoft's diagnostic-settings instructions](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/howto-configure-diagnostic-settings#how-to-access-diagnostic-settings).

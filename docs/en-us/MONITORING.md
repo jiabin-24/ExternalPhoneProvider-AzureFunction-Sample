@@ -2,7 +2,7 @@
 
 <a id="monitoring-setup-and-sample-queries"></a>
 
-[Documentation](README.md) | [Application Insights](APPLICATION-INSIGHTS.md) | [Log fields](LOGGING.md) | [Troubleshooting](../setup/docs/Troubleshooting.md#after-deployment-triage)
+[Documentation](README.md) | [Application Insights](APPLICATION-INSIGHTS.md) | [Log fields](LOGGING.md) | [Troubleshooting](../../setup/docs/Troubleshooting.md#after-deployment-triage)
 
 Guided setup creates Application Insights and Log Analytics. Start here to confirm telemetry,
 review failures and latency, and create alerts.
@@ -29,12 +29,12 @@ out of queries, alerts, exports, and screenshots.
 1. Open the Function App from the deployment summary.
 2. Select **Monitoring > Application Insights**, then open the linked resource.
 
-    ![Function App Monitoring menu with the linked Application Insights resource](images/onboarding/monitoring-link.png)
+    ![Function App Monitoring menu with the linked Application Insights resource](../images/onboarding/monitoring-link.png)
 
 3. On the Application Insights **Overview**, open **Logs workspace**.
 4. In the workspace, select **Logs** and use **KQL mode**.
 
-    ![Application Insights Overview with the linked Logs workspace highlighted](images/onboarding/monitoring-workspace.png)
+    ![Application Insights Overview with the linked Logs workspace highlighted](../images/onboarding/monitoring-workspace.png)
 
     *Screenshots show a test deployment. Identifiers and connection details are hidden.*
 
@@ -72,7 +72,7 @@ AppRequests
 | order by ResultCode asc
 ```
 
-![Workspace Logs showing a scoped request query and an aggregate result](images/onboarding/logs-query-results.png)
+![Workspace Logs showing a scoped request query and an aggregate result](../images/onboarding/logs-query-results.png)
 
 `StoredRows` counts stored telemetry, not delivered messages. Sampling can change the count.
 Evaluation and live calls can both return `200`. No rows means no matching data in this scope and
@@ -285,7 +285,7 @@ Tune all sample thresholds to measured traffic and costs.
 ### Operational ownership
 
 Assign owners for certificate renewal, provider credentials, alert routing, telemetry retention,
-and cost. Follow the [certificate lifecycle runbook](../setup/docs/README.md#encryption-certificate-lifecycle).
+and cost. Follow the [certificate lifecycle runbook](../../setup/docs/README.md#encryption-certificate-lifecycle).
 A new Key Vault certificate version does not update the Function's pinned reference or the
 Microsoft Entra ID registration automatically.
 
@@ -334,7 +334,7 @@ request can include cold-start latency. Frequent probes can change both cost and
 
 For pipeline setup and missing-ingestion checks, use
 [Application Insights](APPLICATION-INSIGHTS.md). For endpoint failures, use
-[troubleshooting](../setup/docs/Troubleshooting.md#after-deployment-triage).
+[troubleshooting](../../setup/docs/Troubleshooting.md#after-deployment-triage).
 
 [action-groups]: https://learn.microsoft.com/azure/azure-monitor/alerts/action-groups
 [log-alerts]: https://learn.microsoft.com/azure/azure-monitor/alerts/alerts-create-log-alert-rule

@@ -1,6 +1,6 @@
 # Technical reference
 
-[Documentation](docs/README.md) | [Deployment guide](docs/GETTING-STARTED.md) | [Send OTP API](docs/CONTRACT.md)
+[Documentation](docs/en-us/README.md) | [Deployment guide](docs/en-us/GETTING-STARTED.md) | [Send OTP API](docs/en-us/CONTRACT.md)
 
 This reference describes the shipped runtimes, packages, settings, and provider adapters.
 
@@ -14,8 +14,8 @@ This reference describes the shipped runtimes, packages, settings, and provider 
 
 Guided setup uses one runtime and one provider per Function App. Each deployment supports SMS and voice.
 
-For advanced deployment scenarios, follow the [multi-region resiliency guide](docs/MULTI-REGION-RESILIENCY.md)
-or [multi-provider guide](docs/MULTI-PROVIDER-IMPLEMENTATION.md).
+For advanced deployment scenarios, follow the [multi-region resiliency guide](docs/en-us/MULTI-REGION-RESILIENCY.md)
+or [multi-provider guide](docs/en-us/MULTI-PROVIDER-IMPLEMENTATION.md).
 
 ## Single-region architecture
 
@@ -29,7 +29,7 @@ message to the configured provider. Success confirms provider acceptance, not re
 
 ## Guided setup
 
-Follow the [deployment guide](docs/GETTING-STARTED.md). Setup deploys a Linux FC1 or EP1 Function
+Follow the [deployment guide](docs/en-us/GETTING-STARTED.md). Setup deploys a Linux FC1 or EP1 Function
 App with storage, Key Vault, managed identities, Application Insights, and Log Analytics.
 It configures Easy Auth, application permissions, provider settings, and a versioned encryption-key
 reference. See [setup details](setup/docs/README.md).
@@ -49,7 +49,7 @@ For manual deployment, select a stable language release from
 Every language release contains `released-package.zip` and `SHA256SUMS.txt`.
 Verify the ZIP against the checksum from that same release, then deploy it with the matching
 runtime, [settings](#configure-environment-variables), and
-[Easy Auth configuration](docs/ONBOARDING.md#manual-deployment-trust-checklist).
+[Easy Auth configuration](docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist).
 
 Successful package builds on `main` publish one release per language.
 Pull request builds publish workflow artifacts. Each archive contains `host.json` at its root.
@@ -80,7 +80,7 @@ private keys, and credentials out of the archive.
 
 ## HTTP implementation details
 
-The [Send OTP API](docs/CONTRACT.md) defines the public request and response.
+The [Send OTP API](docs/en-us/CONTRACT.md) defines the public request and response.
 
 ### JWE validation and key handling
 
@@ -128,7 +128,7 @@ Adapters return `Continue`, `Block`, or `Fail`.
 
 Provider responses must satisfy the adapter's acceptance rules. A live success response contains
 the nonce; failed or blocked responses do not. Inbound caller rejection is handled by Easy Auth.
-See [HTTP status codes](docs/CONTRACT.md#http-status-codes).
+See [HTTP status codes](docs/en-us/CONTRACT.md#http-status-codes).
 
 ## Configure environment variables
 
@@ -173,7 +173,7 @@ The Azure Identity SDK manages token caching and renewal. The sample requests a 
 each live request, with a **5-second credential-acquisition budget** separate from the provider
 HTTP timeout. Acquisition failures return `502` and log `credential_unavailable`.
 
-Complete [provider authorization](docs/ONBOARDING.md#complete-provider-authentication) and restart
+Complete [provider authorization](docs/en-us/ONBOARDING.md#complete-provider-authentication) and restart
 the worker after changing credential configuration. Evaluation returns before provider work.
 
 Provider forks can instead use the shared API-key credential service. The adapter declares its
@@ -267,13 +267,13 @@ Easy Auth authenticates the caller before the handler runs. The JWE protects del
 the public encryption key does not identify a caller. OAuth authenticates the separate
 outbound provider request.
 
-Use the [Easy Auth checklist](docs/ONBOARDING.md#manual-deployment-trust-checklist) for manual
-deployment and repeat [endpoint validation](docs/ONBOARDING.md#validate-the-deployed-endpoint)
+Use the [Easy Auth checklist](docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist) for manual
+deployment and repeat [endpoint validation](docs/en-us/ONBOARDING.md#validate-the-deployed-endpoint)
 after changes.
 
 ## Extend the sample
 
 Use the existing provider interfaces and follow the [Telephony provider guide (BYOT)](docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md).
-For another runtime, implement the [HTTP contract](docs/CONTRACT.md) and
-[log schema](docs/LOGGING.md), add matching tests, and integrate with
+For another runtime, implement the [HTTP contract](docs/en-us/CONTRACT.md) and
+[log schema](docs/en-us/LOGGING.md), add matching tests, and integrate with
 [CI](.github/workflows/ci.yml).

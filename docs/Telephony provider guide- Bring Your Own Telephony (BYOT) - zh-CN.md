@@ -28,7 +28,7 @@
 - 选择一种或多种运行时：JavaScript、C# 或 Python。无需实现全部三种。
 - 收集 API 详细信息：身份验证方法、短信和语音请求格式、终结点 URL，以及表示“已接受”“已阻止”和“失败”的响应状态。
 - 准备用于测试且您有权使用的提供商测试账户，以及用于脱机测试的示例响应。
-- 阅读[发送 OTP API 协定](CONTRACT.md)，了解 Microsoft Entra ID 的请求和响应要求，以及[日志记录要求](LOGGING.md)。
+- 阅读[发送 OTP API 协定](CONTRACT%20-%20zh-CN.md)，了解 Microsoft Entra ID 的请求和响应要求，以及[日志记录要求](LOGGING%20-%20zh-CN.md)。
 
 ## 1. 创建您的仓库
 
@@ -210,6 +210,7 @@ Invoke-WebRequest `
 
 设置脚本不会发送实时消息，也不会激活策略。请将客户引导至客户指南中的[步骤 4：更新身份验证方法策略](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#step-4-update-the-authentication-method-policy)和[步骤 5：测试集成](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md#step-5-test-the-integration)。
 
+<a id="appendix-a-alternative-api-key-authentication"></a>
 ## 附录 A. 替代方案：API 密钥身份验证
 
 仅当您的 API 无法接受 Microsoft Entra 令牌时使用此选项。

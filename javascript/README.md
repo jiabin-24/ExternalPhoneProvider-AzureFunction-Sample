@@ -1,14 +1,14 @@
 # JavaScript implementation
 
-[Documentation](../docs/README.md) | [HTTP contract](../docs/CONTRACT.md) | [Settings](#environment-configuration)
+[Documentation](../docs/en-us/README.md) | [HTTP contract](../docs/en-us/CONTRACT.md) | [Settings](#environment-configuration)
 
 Node.js implementation for Azure Functions v4. Guided deployment uses **Node.js 22** and one
 provider per Function App.
 
 ## Deploy the sample
 
-Follow the [deployment guide](../docs/GETTING-STARTED.md), then complete
-[provider authorization and endpoint validation](../docs/ONBOARDING.md#complete-provider-authentication).
+Follow the [deployment guide](../docs/en-us/GETTING-STARTED.md), then complete
+[provider authorization and endpoint validation](../docs/en-us/ONBOARDING.md#complete-provider-authentication).
 
 ## Develop locally
 
@@ -25,7 +25,7 @@ and Azurite, then create the local settings below.
 Keep the local host accessible only from your machine; Easy Auth runs in Azure.
 
 For deployment, [build the JavaScript package](../TECHNICAL.md#build-zips-locally), configure
-[Easy Auth](../docs/ONBOARDING.md#manual-deployment-trust-checklist), and repeat the deployed checks.
+[Easy Auth](../docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist), and repeat the deployed checks.
 
 ## Environment configuration
 
@@ -54,7 +54,7 @@ local evaluation uses a local test key.
 
 ## Request behavior
 
-`POST /api/SendOtp` follows the [HTTP contract](../docs/CONTRACT.md#http-request).
+`POST /api/SendOtp` follows the [HTTP contract](../docs/en-us/CONTRACT.md#http-request).
 Easy Auth validates the caller in Azure. The handler validates the envelope and decrypts the JWE.
 
 **Evaluation** returns the nonce before provider work. **Live** requests obtain an OAuth token
@@ -81,4 +81,4 @@ See [built-in provider behavior](../TECHNICAL.md#built-in-providers) and
 | [test](test/) | Offline tests |
 
 To extend the sample, follow the [Telephony provider guide (BYOT)](../docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md).
-For diagnostics, use the [JavaScript event queries](../docs/MONITORING.md#application-events).
+For diagnostics, use the [JavaScript event queries](../docs/en-us/MONITORING.md#application-events).

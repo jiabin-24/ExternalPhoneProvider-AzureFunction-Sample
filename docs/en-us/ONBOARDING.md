@@ -1,6 +1,6 @@
 # Configure and validate the deployment
 
-[Documentation](README.md) | [Deployment guide](GETTING-STARTED.md) | [Troubleshooting](../setup/docs/Troubleshooting.md)
+[Documentation](README.md) | [Deployment guide](GETTING-STARTED.md) | [Troubleshooting](../../setup/docs/Troubleshooting.md)
 
 Use this reference to gather setup values, authorize your provider, and validate the endpoint.
 
@@ -13,7 +13,7 @@ Confirm account access, sender registration, supported countries and channels, p
 
 Assign an onboarding owner and arrange the Microsoft Entra ID test and activation procedure for
 your tenant. Start in a separate test environment. See
-[production readiness](../TECHNICAL.md#production-readiness) before live use.
+[production readiness](../../TECHNICAL.md#production-readiness) before live use.
 
 ## Values and ownership
 
@@ -30,7 +30,7 @@ your tenant. Start in a separate test environment. See
 | Runtime | JavaScript, C#, or Python | `-Language javascript` (default), `-Language csharp`, or `-Language python` |
 | Hosting plan | Flex Consumption or Premium | `-ServicePlan FC1` or `-ServicePlan EP1` |
 | Resource prefix | 2-8 lowercase letters or digits, starting with a letter | `-ResourcePrefix`; interactive default `epp` |
-| Existing encryption certificate | Registered key ID and versioned Key Vault certificate URL | [Certificate options](../setup/docs/README.md#encryption-certificate-selection) |
+| Existing encryption certificate | Registered key ID and versioned Key Vault certificate URL | [Certificate options](../../setup/docs/README.md#encryption-certificate-selection) |
 
 Use the application **client ID**, not its Object ID. Setup detects the EU or Global provider
 route from the tenant's replication scope. This route is separate from the Azure deployment region.
@@ -58,8 +58,8 @@ The provider profile supplies the OAuth values. `deployment.AccessTokenScopeTena
 present, identifies the token-issuing tenant; otherwise setup uses `deployment.tenantId`.
 The summary records these as `accessTokenScopeTenant` and `providerTenantId`, respectively.
 
-The [technical reference](../TECHNICAL.md#configure-environment-variables) lists runtime settings.
-The [deployment summary reference](../setup/docs/README.md#read-the-deployment-summary)
+The [technical reference](../../TECHNICAL.md#configure-environment-variables) lists runtime settings.
+The [deployment summary reference](../../setup/docs/README.md#read-the-deployment-summary)
 explains the saved fields.
 
 <a id="complete-provider-authentication"></a>
@@ -72,9 +72,9 @@ customer application and provider account.
 
 | Provider | Profile used by setup | Confirm with the provider |
 | --- | --- | --- |
-| Infobip | [infobip.json](../setup/providers/infobip.json) | Account access to SMS, voice, the selected regional host, and provider-approved sender/caller ID |
-| Soprano | [soprano.json](../setup/providers/soprano.json) | Customer application authorization, account access, and enabled channels |
-| Telesign | [telesign.json](../setup/providers/telesign.json) | Customer application authorization, account access, and enabled channels |
+| Infobip | [infobip.json](../../setup/providers/infobip.json) | Account access to SMS, voice, the selected regional host, and provider-approved sender/caller ID |
+| Soprano | [soprano.json](../../setup/providers/soprano.json) | Customer application authorization, account access, and enabled channels |
+| Telesign | [telesign.json](../../setup/providers/telesign.json) | Customer application authorization, account access, and enabled channels |
 
 The profiles include the token tenant, API application ID, scope, and channel URLs used by setup.
 
@@ -128,7 +128,7 @@ $response = Invoke-WebRequest -Uri $endpoint -Method Post -ContentType 'applicat
 $response.StatusCode
 ```
 
-Expect `401`. Investigate other results using [troubleshooting](../setup/docs/Troubleshooting.md).
+Expect `401`. Investigate other results using [troubleshooting](../../setup/docs/Troubleshooting.md).
 This check covers only unauthenticated rejection.
 
 Evaluation validates the authenticated, encrypted request path. Test provider authorization and
@@ -142,7 +142,7 @@ Repeat validation after package, authentication, provider, or certificate change
 <a id="activate-operate-and-retire"></a>
 ## Operations
 
-After validation, follow [activation and rollout](../setup/docs/README.md#activate-the-endpoint).
+After validation, follow [activation and rollout](../../setup/docs/README.md#activate-the-endpoint).
 Save the previous policy and read back each change.
 
 Assign owners for request failures, provider access, certificate renewal, alerting, retention,
@@ -152,13 +152,13 @@ after setup, and retain the deployment summary and policy snapshots in restricte
 <a id="optional-local-development-and-manual-deployment"></a>
 ## Custom deployment
 
-For code changes, follow the [JavaScript](../javascript/README.md), [C#](../dotnet/README.md), or
-[Python](../python/README.md) guide. Use local test keys and offline tests. Keep local Functions
+For code changes, follow the [JavaScript](../../javascript/README.md), [C#](../../dotnet/README.md), or
+[Python](../../python/README.md) guide. Use local test keys and offline tests. Keep local Functions
 hosts accessible only from the local machine; Easy Auth runs in Azure.
 
 For manual deployment:
 
-1. [Build or download the matching package](../TECHNICAL.md#download-a-function-zip).
+1. [Build or download the matching package](../../TECHNICAL.md#download-a-function-zip).
 2. Configure the runtime, settings, storage, managed identities, and Key Vault reference.
 3. Apply the Easy Auth configuration below before opening the endpoint.
 4. Run the deployed endpoint checks above.

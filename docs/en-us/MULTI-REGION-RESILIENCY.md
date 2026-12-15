@@ -11,9 +11,9 @@ Start with a validated [single-region endpoint](GETTING-STARTED.md).
 
 ## Architecture
 
-![One Front Door endpoint routes to two regional Functions, each with Easy Auth, a matching encryption certificate, its own OAuth identity, and regional monitoring](images/multi-region-architecture.png)
+![One Front Door endpoint routes to two regional Functions, each with Easy Auth, a matching encryption certificate, its own OAuth identity, and regional monitoring](../images/multi-region-architecture.png)
 
-[Open the full-size diagram](images/multi-region-architecture.svg).
+[Open the full-size diagram](../images/multi-region-architecture.svg).
 Front Door routes each request to an eligible origin. Each regional Function authenticates the
 same caller, decrypts with the same RSA key, and obtains its own provider OAuth token.
 
@@ -34,7 +34,7 @@ both regions except for region-specific resources and identities.
 ## 2. Prepare the regional Function Apps
 
 Provision each region through your Azure deployment process. Use the
-[infrastructure configuration](../setup/infra/resources.bicep) and
+[infrastructure configuration](../../setup/infra/resources.bicep) and
 [custom deployment checklist](ONBOARDING.md#custom-deployment) as references.
 
 1. Create a Function App, Premium plan, storage account, Key Vault, outbound managed identity,
@@ -77,7 +77,7 @@ restricted storage, confirm the restored certificate and backing secret, and han
 according to your organization's retention policy.
 
 Keep private keys out of source, logs, and support material. Restored certificates are independent
-copies: coordinate [renewal](../setup/docs/README.md#encryption-certificate-lifecycle), application
+copies: coordinate [renewal](../../setup/docs/README.md#encryption-certificate-lifecycle), application
 registration changes, and Function references across all regions.
 
 ## 4. Add a readiness endpoint
@@ -198,7 +198,7 @@ zero downtime, and investigate uncertain live-send outcomes before retrying.
 ## 9. Activate, operate, and roll back
 
 After validation and recovery tests pass, follow the
-[activation procedure](../setup/docs/README.md#activate-the-endpoint) using the Front Door URL
+[activation procedure](../../setup/docs/README.md#activate-the-endpoint) using the Front Door URL
 and the endpoint application client ID. Save the previous policy, preserve unrelated settings,
 and read back the change.
 

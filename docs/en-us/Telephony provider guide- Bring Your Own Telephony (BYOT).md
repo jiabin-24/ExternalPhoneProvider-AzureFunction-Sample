@@ -28,7 +28,7 @@ When you finish this guide, you will have:
 - Choose one or more runtimes: JavaScript, C#, or Python. You don't need to implement all three.
 - Gather your API details: authentication method, SMS and voice request formats, endpoint URLs, and the response statuses that mean "accepted", "blocked", and "failed".
 - Prepare a provider test account you're authorized to use, plus offline sample responses for tests.
-- Read the [Send OTP API contract](../CONTRACT.md) (what Microsoft Entra ID sends and expects back) and the [logging requirements](../LOGGING.md).
+- Read the [Send OTP API contract](CONTRACT.md) (what Microsoft Entra ID sends and expects back) and the [logging requirements](LOGGING.md).
 
 ## 1. Create your repository
 

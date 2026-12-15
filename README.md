@@ -9,16 +9,16 @@ JavaScript is the default.
 
 ## Quick start
 
-**[Start onboarding: download and run the setup script](docs/GETTING-STARTED.md#2-download-and-run-the-setup-script)**
+**[Start onboarding: download and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script)**
 
 Guided setup creates your application registration, deploys the Azure resources, and configures
-the endpoint. Check the [required access and tools](docs/GETTING-STARTED.md#1-get-ready) first,
+the endpoint. Check the [required access and tools](docs/en-us/GETTING-STARTED.md#1-get-ready) first,
 then follow the download-and-run instructions. The guide continues with provider authorization,
 testing, and activation.
 
 ## Features
 
-- One [Send OTP API](docs/CONTRACT.md) for SMS, voice, and evaluation requests.
+- One [Send OTP API](docs/en-us/CONTRACT.md) for SMS, voice, and evaluation requests.
 - Guided deployment with Azure Functions authentication (Easy Auth), Key Vault, and monitoring.
 - Evaluation mode to check authentication and decryption without sending a message.
 
@@ -31,7 +31,7 @@ testing, and activation.
   for current availability and onboarding requirements.
 - A separate test environment and resource prefix. Guided setup creates the dedicated application
   registration for you.
-- A budget for [Azure hosting and provider charges](docs/COST-CALCULATOR.md).
+- A budget for [Azure hosting and provider charges](docs/en-us/COST-CALCULATOR.md).
 
 ## Architecture
 
@@ -45,31 +45,31 @@ confirm recipient delivery separately.
 
 ## Get started
 
-Follow the **[deployment guide](docs/GETTING-STARTED.md)**:
+Follow the **[deployment guide](docs/en-us/GETTING-STARTED.md)**:
 
-1. [Prepare access, tools, and budget](docs/GETTING-STARTED.md#1-get-ready).
-2. [Download and run the setup script](docs/GETTING-STARTED.md#2-download-and-run-the-setup-script).
-3. [Authorize the provider and test](docs/GETTING-STARTED.md#3-connect-your-provider-and-test).
-4. [Activate and hand over](docs/GETTING-STARTED.md#4-activate-and-hand-over).
+1. [Prepare access, tools, and budget](docs/en-us/GETTING-STARTED.md#1-get-ready).
+2. [Download and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
+3. [Authorize the provider and test](docs/en-us/GETTING-STARTED.md#3-connect-your-provider-and-test).
+4. [Activate and hand over](docs/en-us/GETTING-STARTED.md#4-activate-and-hand-over).
 
 ## Documentation
 
 | Task | Guide |
 | --- | --- |
 | Deploy or rerun setup | [Setup reference](setup/docs/README.md) |
-| Configure provider access | [Configuration and validation](docs/ONBOARDING.md) |
+| Configure provider access | [Configuration and validation](docs/en-us/ONBOARDING.md) |
 | Understand settings and provider behavior | [Technical reference](TECHNICAL.md) |
 | Resolve a problem | [Troubleshooting](setup/docs/Troubleshooting.md) |
-| Monitor requests and failures | [Monitoring](docs/MONITORING.md) |
-| Review the request and response | [Send OTP API](docs/CONTRACT.md) |
+| Monitor requests and failures | [Monitoring](docs/en-us/MONITORING.md) |
+| Review the request and response | [Send OTP API](docs/en-us/CONTRACT.md) |
 | Develop or extend the sample | [JavaScript](javascript/README.md), [C#](dotnet/README.md), [Python](python/README.md), or [Telephony provider guide (BYOT)](docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md) |
 
-See the [documentation index](docs/README.md) for all guides.
+See the [documentation index](docs/en-us/README.md) for all guides, or browse the [中文文档](docs/README.md).
 
 ### Advanced deployment guides
 
-- [Multi-region resiliency](docs/MULTI-REGION-RESILIENCY.md).
-- [Configure multiple phone providers](docs/MULTI-PROVIDER-IMPLEMENTATION.md).
+- [Multi-region resiliency](docs/en-us/MULTI-REGION-RESILIENCY.md).
+- [Configure multiple phone providers](docs/en-us/MULTI-PROVIDER-IMPLEMENTATION.md).
 
 ## Get help
 

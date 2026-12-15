@@ -65,7 +65,7 @@ BYOT 使用您 Azure 订阅中的 Azure Function 连接 Microsoft Entra 与电�
 
 ### 费用
 
-**重要：** 集成运行在您订阅中的 Azure 资源上，费用取决于配置和使用量。部署前，请参阅[估算电话提供商和 Azure 托管费用](COST-CALCULATOR.md)，以规划预算。
+**重要：** 集成运行在您订阅中的 Azure 资源上，费用取决于配置和使用量。部署前，请参阅[估算电话提供商和 Azure 托管费用](COST-CALCULATOR%20-%20zh-CN.md)，以规划预算。
 
 ### 运行设置脚本
 

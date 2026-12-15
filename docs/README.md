@@ -1,44 +1,47 @@
-# Documentation
+# 文档
 
-[Sample overview](../README.md) | [Get started](GETTING-STARTED.md)
+[示例概览](../README.md) | [开始使用](GETTING-STARTED%20-%20zh-CN.md) | [English documentation](en-us/README.md)
 
-## Deploy and configure
+<a id="deploy-and-configure"></a>
+## 部署和配置
 
-- [Deployment guide](GETTING-STARTED.md)
-- [Customer BYOT setup: SMS and voice by using APIs](en-us/Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT.md)
-- [使用 API 设置自己的电话提供商的短信和语音服务（BYOT，中文版）](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md)
-- [Provider configuration and endpoint validation](ONBOARDING.md)
-- [Setup reference](../setup/docs/README.md)
-- [Troubleshooting](../setup/docs/Troubleshooting.md)
-- [Cost estimate](COST-CALCULATOR.md)
+- [部署指南](GETTING-STARTED%20-%20zh-CN.md)
+- [客户 BYOT 设置：使用 API 设置短信和语音服务](Set%20up%20SMS%20and%20voice%20with%20your%20own%20telephony%20provider%20by%20using%20APIs%20-%20BYOT%20-%20zh-CN.md)
+- [提供商配置和终结点验证](ONBOARDING%20-%20zh-CN.md)
+- [设置参考](../setup/docs/README.md)
+- [故障排除](../setup/docs/Troubleshooting.md)
+- [费用估算](COST-CALCULATOR%20-%20zh-CN.md)
 
-## Understand and develop
+<a id="understand-and-develop"></a>
+## 理解和开发
 
-- [Technical reference](../TECHNICAL.md)
-- [Infobip, Soprano, and Telesign](../TECHNICAL.md#built-in-providers)
-- [Send OTP API](CONTRACT.md)
-- [JavaScript implementation](../javascript/README.md)
-- [C# implementation](../dotnet/README.md)
-- [Python implementation](../python/README.md)
-- [Telephony provider guide (BYOT)](en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md)
-- [电话服务提供商指南（BYOT，中文版）](Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29%20-%20zh-CN.md)
+- [技术参考](../TECHNICAL.md)
+- [Infobip、Soprano 和 Telesign](../TECHNICAL.md#built-in-providers)
+- [发送 OTP API](CONTRACT%20-%20zh-CN.md)
+- [JavaScript 实现](../javascript/README.md)
+- [C# 实现](../dotnet/README.md)
+- [Python 实现](../python/README.md)
+- [电话服务提供商指南（BYOT）](Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29%20-%20zh-CN.md)
 
-## Advanced deployment
+<a id="advanced-deployment"></a>
+## 高级部署
 
-- [Multi-region resiliency](MULTI-REGION-RESILIENCY.md)
-- [Multiple phone providers](MULTI-PROVIDER-IMPLEMENTATION.md)
+- [多区域复原能力](MULTI-REGION-RESILIENCY%20-%20zh-CN.md)
+- [多个电话提供商](MULTI-PROVIDER-IMPLEMENTATION%20-%20zh-CN.md)
 
-## Operate
+<a id="operate"></a>
+## 运维
 
-- [Monitor the endpoint](MONITORING.md)
-- [Application Insights](APPLICATION-INSIGHTS.md)
-- [Application log reference](LOGGING.md)
-- [Microsoft Entra ID sign-in monitoring](SIGN-IN-MONITORING.md)
-- [Certificate renewal](../setup/docs/README.md#encryption-certificate-lifecycle)
-- [Rollback and decommissioning](../setup/docs/README.md#rollback-and-decommissioning)
+- [监视终结点](MONITORING%20-%20zh-CN.md)
+- [Application Insights](APPLICATION-INSIGHTS%20-%20zh-CN.md)
+- [应用程序日志参考](LOGGING%20-%20zh-CN.md)
+- [Microsoft Entra ID 登录监视](SIGN-IN-MONITORING%20-%20zh-CN.md)
+- [证书续订](../setup/docs/README.md#encryption-certificate-lifecycle)
+- [回滚和解除配置](../setup/docs/README.md#rollback-and-decommissioning)
 
-## Get help
+<a id="get-help"></a>
+## 获取帮助
 
-- [Provider access and support](ONBOARDING.md#before-deployment)
-- [Troubleshooting and safe diagnostic evidence](../setup/docs/Troubleshooting.md#after-deployment-triage)
-- [Report a sample issue](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/issues)
+- [提供商访问权限和支持](ONBOARDING%20-%20zh-CN.md#before-deployment)
+- [故障排除和安全诊断证据](../setup/docs/Troubleshooting.md#after-deployment-triage)
+- [报告示例问题](https://github.com/Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample/issues)

@@ -1,6 +1,6 @@
 # Send OTP API
 
-[Documentation](README.md) | [Technical reference](../TECHNICAL.md) | [Application logs](LOGGING.md)
+[Documentation](README.md) | [Technical reference](../../TECHNICAL.md) | [Application logs](LOGGING.md)
 
 Receive an encrypted SMS or voice request from Microsoft Entra ID.
 
@@ -66,7 +66,7 @@ The provider request uses a separate OAuth token.
 | `ttlSeconds` | No | Positive integer up to `2147483647`; validated as request metadata, not enforced as a delivery deadline |
 
 Use JSON integers for numeric values. See
-[runtime validation details](../TECHNICAL.md#request-validation-and-runtime-differences).
+[runtime validation details](../../TECHNICAL.md#request-validation-and-runtime-differences).
 
 ### Encrypted delivery context
 
@@ -99,10 +99,10 @@ The values above are illustrative.
 
 `otp` can be omitted or `null`. `riskContext.scenario` and `riskContext.ipAddress` are optional
 strings or `null`. Telesign forwards these two fields to its API unchanged; use values accepted
-by the provider. See [provider mapping](../TECHNICAL.md#built-in-providers).
+by the provider. See [provider mapping](../../TECHNICAL.md#built-in-providers).
 
 Keep decrypted fields and encrypted payloads out of logs.
-See [JWE validation](../TECHNICAL.md#jwe-validation-and-key-handling) for key handling and limits.
+See [JWE validation](../../TECHNICAL.md#jwe-validation-and-key-handling) for key handling and limits.
 
 <a id="evaluation-no-provider-send"></a>
 ## Modes
@@ -188,4 +188,4 @@ different response format.
 For credential acquisition failures, use the correlated application events:
 `request_failed`, stage `provider_credentials`, reason `credential_unavailable`, and status `502`.
 See [credential diagnostics](LOGGING.md#credential-diagnostics) and
-[troubleshooting](../setup/docs/Troubleshooting.md#provider-credential-acquisition-fails).
+[troubleshooting](../../setup/docs/Troubleshooting.md#provider-credential-acquisition-fails).

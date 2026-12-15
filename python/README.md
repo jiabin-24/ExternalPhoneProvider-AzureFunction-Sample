@@ -1,14 +1,14 @@
 # Python implementation
 
-[Documentation](../docs/README.md) | [HTTP contract](../docs/CONTRACT.md) | [Settings](#environment-configuration)
+[Documentation](../docs/en-us/README.md) | [HTTP contract](../docs/en-us/CONTRACT.md) | [Settings](#environment-configuration)
 
 **Python 3.11**, Azure Functions v4, Python v2 programming model.
 Guided deployment uses one provider per Function App.
 
 ## Deploy the sample
 
-Follow the [deployment guide](../docs/GETTING-STARTED.md) with `-Language python`, then complete
-[provider authorization and endpoint validation](../docs/ONBOARDING.md#complete-provider-authentication).
+Follow the [deployment guide](../docs/en-us/GETTING-STARTED.md) with `-Language python`, then complete
+[provider authorization and endpoint validation](../docs/en-us/ONBOARDING.md#complete-provider-authentication).
 
 ## Develop locally
 
@@ -33,7 +33,7 @@ Keep the local host accessible only from your machine; Easy Auth runs in Azure.
 
 Build Azure packages on **Linux x64 with Python 3.11** using the
 [Python packaging script](../TECHNICAL.md#build-zips-locally).
-Configure [Easy Auth](../docs/ONBOARDING.md#manual-deployment-trust-checklist) and repeat the
+Configure [Easy Auth](../docs/en-us/ONBOARDING.md#manual-deployment-trust-checklist) and repeat the
 deployed checks after publication.
 
 ## Environment configuration
@@ -63,7 +63,7 @@ local evaluation uses a local test key.
 
 ## Request behavior
 
-`POST /api/SendOtp` follows the [HTTP contract](../docs/CONTRACT.md#http-request).
+`POST /api/SendOtp` follows the [HTTP contract](../docs/en-us/CONTRACT.md#http-request).
 Easy Auth validates the caller in Azure. The handler validates the envelope and decrypts the JWE.
 
 **Evaluation** returns the nonce before provider work. **Live** requests obtain an OAuth token
@@ -88,5 +88,5 @@ See [built-in provider behavior](../TECHNICAL.md#built-in-providers) and
 | [tests](tests/) | Offline tests |
 
 To extend the sample, follow the [Telephony provider guide (BYOT)](../docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md).
-For diagnostics, verify the [runtime log format](../docs/MONITORING.md#runtime-log-formats)
+For diagnostics, verify the [runtime log format](../docs/en-us/MONITORING.md#runtime-log-formats)
 preserved by your deployed logging pipeline.

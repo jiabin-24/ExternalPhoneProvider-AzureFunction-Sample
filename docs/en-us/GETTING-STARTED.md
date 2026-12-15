@@ -1,6 +1,6 @@
 # Deploy an external phone provider endpoint
 
-[Documentation](README.md) | [Setup reference](../setup/docs/README.md) | [Troubleshooting](../setup/docs/Troubleshooting.md)
+[Documentation](README.md) | [Setup reference](../../setup/docs/README.md) | [Troubleshooting](../../setup/docs/Troubleshooting.md)
 
 Deploy one Azure Function endpoint that connects Microsoft Entra ID to **Infobip, Soprano, or
 Telesign** for SMS and voice. Complete these four steps in a test environment before live use.
@@ -17,7 +17,7 @@ Telesign** for SMS and voice. Complete these four steps in a test environment be
    Activation is a separate task for an **Authentication Policy Administrator**.
 5. Check regional availability, quota, and the [cost estimate](COST-CALCULATOR.md).
 
-See [prerequisites](../setup/docs/README.md#prerequisites) for the complete permissions and tools.
+See [prerequisites](../../setup/docs/README.md#prerequisites) for the complete permissions and tools.
 Setup can install Bicep after confirmation.
 
 <a id="2-register-your-application"></a>
@@ -45,7 +45,7 @@ JavaScript is the default. To choose another runtime, use
 `.\Setup-Epp.ps1 -Language csharp` or `.\Setup-Epp.ps1 -Language python`.
 On a shared workstation, add `-ForceAuthentication` for a fresh sign-in.
 
-![Illustrative PowerShell session downloading, reviewing, and starting Setup-Epp.ps1](images/onboarding/cloud-shell-run-setup.png)
+![Illustrative PowerShell session downloading, reviewing, and starting Setup-Epp.ps1](../images/onboarding/cloud-shell-run-setup.png)
 
 Complete the prompts:
 
@@ -55,20 +55,20 @@ Complete the prompts:
 | Application | Choose **Create a new application** and accept **EPP Application** or enter your own name. For a rerun, select the existing application. |
 | Azure region | Choose an available region that meets your organization's requirements. EU tenants receive EU Data Boundary recommendations. |
 | Provider | Enter **Infobip**, **Soprano**, or **Telesign**. |
-| Hosting plan | **FC1** is the default and can scale to zero. **EP1** maintains paid warm capacity. See [plan details](../setup/docs/README.md#service-plan-selection). |
+| Hosting plan | **FC1** is the default and can scale to zero. **EP1** maintains paid warm capacity. See [plan details](../../setup/docs/README.md#service-plan-selection). |
 | Resource prefix | Use 2-8 lowercase letters or digits, starting with a letter. The default is `epp`. |
 
 Setup detects **EU or Global provider routing** from the tenant and configures both channels.
 It downloads the runtime's release package and verifies its checksum.
 
-![Example selections using Telesign, tenant-detected Global routing, JavaScript, FC1, and a contoso prefix](images/onboarding/cloud-shell-choose-options.png)
+![Example selections using Telesign, tenant-detected Global routing, JavaScript, FC1, and a contoso prefix](../images/onboarding/cloud-shell-choose-options.png)
 
 *Example choices. The prompts depend on your selected tenant and application.*
 
 > [!IMPORTANT]
 > If the application already has encryption certificates, **Replace is the default**.
 > Select **Reuse** explicitly to keep the current certificate. Replacement affects every endpoint
-> sharing the application. Review [certificate selection](../setup/docs/README.md#encryption-certificate-selection)
+> sharing the application. Review [certificate selection](../../setup/docs/README.md#encryption-certificate-selection)
 > before proceeding.
 
 Review the deployment plan, including the accounts, region, provider URLs, resource names,
@@ -83,7 +83,7 @@ Keep the session open until setup reports **Deployment completed successfully** 
 deployment summary. Retain the private `epp-output` folder, especially when using an ephemeral
 Cloud Shell session. You need the summary's **endpoint URL** and **application client ID** later.
 
-![Illustrative deployment completion summary highlighting the endpoint URL, application client ID, saved JSON, and next steps](images/onboarding/cloud-shell-deployment-complete.png)
+![Illustrative deployment completion summary highlighting the endpoint URL, application client ID, saved JSON, and next steps](../images/onboarding/cloud-shell-deployment-complete.png)
 
 To retain the handoff information:
 
@@ -96,17 +96,17 @@ To retain the handoff information:
 To find the created application later, open **Microsoft Entra admin center** > **App registrations**,
 select the application, and open **Overview**. Use its **Application (client) ID**, not the Object ID.
 
-![Application Overview identifying the client ID and tenant ID saved by setup](images/onboarding/app-registration-overview.png)
+![Application Overview identifying the client ID and tenant ID saved by setup](../images/onboarding/app-registration-overview.png)
 
 Setup creates the Function App, hosting plan, storage, Key Vault, identities, and monitoring
 resources. It verifies the encryption-key reference, Easy Auth, and Function registration.
 Find the resources in the resource group recorded in the summary:
 
-![Example resource group containing the Function App, hosting plan, storage, Key Vault, identity, and monitoring resources](images/onboarding/resource-group.png)
+![Example resource group containing the Function App, hosting plan, storage, Key Vault, identity, and monitoring resources](../images/onboarding/resource-group.png)
 
 If setup fails after creating an application, reuse the client ID from
 `application-<client-id>.json` and the original resource prefix. Follow
-[safe recovery](../setup/docs/Troubleshooting.md#recover-without-destructive-cleanup)
+[safe recovery](../../setup/docs/Troubleshooting.md#recover-without-destructive-cleanup)
 instead of creating another app or deleting resources.
 
 <a id="4-connect-your-provider-and-test"></a>
@@ -124,7 +124,7 @@ instead of creating another app or deleting resources.
 5. Confirm provider acceptance, recipient delivery, and [request telemetry](MONITORING.md)
    separately.
 
-![Function Authentication page with authentication enabled, required access, and HTTP 401 for unauthenticated requests](images/onboarding/authentication.png)
+![Function Authentication page with authentication enabled, required access, and HTTP 401 for unauthenticated requests](../images/onboarding/authentication.png)
 
 Keep Easy Auth enabled. An ordinary Azure CLI token is not the authorized Microsoft caller.
 Evaluation checks authentication and decryption without sending a message.
@@ -135,14 +135,14 @@ the provider might already have accepted the request.
 ## 4. Activate and hand over
 
 Have the policy administrator follow the
-[activation guidance](../setup/docs/README.md#activate-the-endpoint) for your tenant.
+[activation guidance](../../setup/docs/README.md#activate-the-endpoint) for your tenant.
 Use the endpoint URL and application client ID from the saved deployment summary:
 
 1. Save the current SMS or voice policy and its targeting.
-2. [Configure evaluation in Graph Explorer](../setup/docs/README.md#configure-evaluation-in-graph-explorer)
+2. [Configure evaluation in Graph Explorer](../../setup/docs/README.md#configure-evaluation-in-graph-explorer)
    using `telecomProviderSettings`.
 3. Read back the saved policy and verify the endpoint, app ID, evaluation flag, and percentage.
-4. Check evaluation telemetry, then [roll out live traffic](../setup/docs/README.md#evaluation-and-percentage-rollout)
+4. Check evaluation telemetry, then [roll out live traffic](../../setup/docs/README.md#evaluation-and-percentage-rollout)
    in agreed increments with controlled delivery checks.
 5. Restore the previous policy if readback or delivery checks fail.
 
@@ -150,10 +150,10 @@ SMS and voice can use the same endpoint. Repeat policy configuration and validat
 
 Before handing over:
 
-- Save the previous policy and agree on a [rollback procedure](../setup/docs/README.md#rollback-and-decommissioning).
+- Save the previous policy and agree on a [rollback procedure](../../setup/docs/README.md#rollback-and-decommissioning).
 - Confirm evaluation, controlled live delivery, and policy readback.
 - Create and test [alerts and notifications](MONITORING.md#alerts).
-- Assign owners for provider access, [certificate renewal](../setup/docs/README.md#encryption-certificate-lifecycle),
+- Assign owners for provider access, [certificate renewal](../../setup/docs/README.md#encryption-certificate-lifecycle),
   support, and costs.
 
 Keep the deployment summary, policy snapshots, and safe validation evidence in restricted storage.

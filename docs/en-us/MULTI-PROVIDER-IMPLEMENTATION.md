@@ -1,6 +1,6 @@
 # Configure multiple phone providers
 
-[Documentation](README.md) | [Telephony provider guide (BYOT)](en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md) | [HTTP contract](CONTRACT.md)
+[Documentation](README.md) | [Telephony provider guide (BYOT)](Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md) | [HTTP contract](CONTRACT.md)
 
 Configure a primary and secondary provider for each delivery channel. Send through the primary
 first, and use the secondary only when the primary is known not to have accepted the request.
@@ -10,9 +10,9 @@ for each account before enabling the combined flow.
 
 ## Delivery flow
 
-![Decision flow from evaluation or primary delivery to success, stop, or one policy-approved secondary attempt, coordinated by durable operation state](images/multi-provider-flow.png)
+![Decision flow from evaluation or primary delivery to success, stop, or one policy-approved secondary attempt, coordinated by durable operation state](../images/multi-provider-flow.png)
 
-[Open the full-size diagram](images/multi-provider-flow.svg).
+[Open the full-size diagram](../images/multi-provider-flow.svg).
 The secondary is considered only after a verified nonacceptance or an eligible failure before
 dispatch. A timeout or lost response follows the stop path.
 
@@ -49,8 +49,8 @@ Create an independent configuration for each provider account:
 | Customer application client ID | Application authorized by the provider |
 | Outbound managed identity | Identity authorized to obtain the client assertion |
 
-Use the existing [provider profiles](../setup/providers/catalog.json) and
-[runtime settings](../TECHNICAL.md#configure-environment-variables) to map these values.
+Use the existing [provider profiles](../../setup/providers/catalog.json) and
+[runtime settings](../../TECHNICAL.md#configure-environment-variables) to map these values.
 All bundled providers use OAuth through managed identity federation.
 
 1. Confirm sender configuration, destinations, channels, account limits, and pricing with each provider.
@@ -83,9 +83,9 @@ and let Azure Identity manage token caching and renewal.
 
 | Runtime | Integration points |
 | --- | --- |
-| JavaScript | Use a separate `CredentialTokenService` from [credentials.js](../javascript/src/functions/credentials.js) for each account; connect the contexts to [SendOtp.js](../javascript/src/functions/SendOtp.js). |
-| C# | Give each account its own provider and OAuth credential context; register them in [Program.cs](../dotnet/Program.cs) and select the context in [SendOtp.cs](../dotnet/Functions/SendOtp.cs). |
-| Python | Use a separate credential service from [credentials.py](../python/src/credentials.py) for each account and select the context in [function_app.py](../python/function_app.py). |
+| JavaScript | Use a separate `CredentialTokenService` from [credentials.js](../../javascript/src/functions/credentials.js) for each account; connect the contexts to [SendOtp.js](../../javascript/src/functions/SendOtp.js). |
+| C# | Give each account its own provider and OAuth credential context; register them in [Program.cs](../../dotnet/Program.cs) and select the context in [SendOtp.cs](../../dotnet/Functions/SendOtp.cs). |
+| Python | Use a separate credential service from [credentials.py](../../python/src/credentials.py) for each account and select the context in [function_app.py](../../python/function_app.py). |
 
 Attach the required managed identities to the Function App and authorize each identity for its
 intended application and provider. Keep tokens tied to their account, tenant, and scope.
@@ -170,7 +170,7 @@ Extend the selected runtime's offline tests with these cases:
 | Secondary failure | Final failure; no further provider attempt |
 
 Use fake credentials, responses, clocks, and store failures for offline tests.
-Then build the [runtime package](../TECHNICAL.md#build-zips-locally), deploy to a test environment,
+Then build the [runtime package](../../TECHNICAL.md#build-zips-locally), deploy to a test environment,
 and verify OAuth authorization and controlled delivery through each account.
 
 Before activation, test telemetry and rollback. Record one final request outcome plus safe

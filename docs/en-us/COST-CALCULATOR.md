@@ -1,6 +1,6 @@
 # Estimate provider and Azure hosting costs
 
-[Documentation](README.md) | [Deployment guide](GETTING-STARTED.md) | [Hosting plans](../setup/docs/README.md#service-plan-selection)
+[Documentation](README.md) | [Deployment guide](GETTING-STARTED.md) | [Hosting plans](../../setup/docs/README.md#service-plan-selection)
 
 Estimate SMS and voice traffic before onboarding a provider. The report groups recent
 authentication steps by calling code. Apply provider rates to estimate a telecom budget.
@@ -242,7 +242,7 @@ Guided setup offers two plans:
 | Flex Consumption (`FC1`) | On-demand compute with 2048 MB per instance and zero always-ready instances. Apply the eligible free usage grant, then estimate executions and GB-seconds. |
 | Premium (`EP1`) | One warm instance with a configured maximum of three elastic workers. Include the baseline charge even when the endpoint is idle. |
 
-Use the [setup configuration](../setup/docs/README.md#service-plan-selection) and current
+Use the [setup configuration](../../setup/docs/README.md#service-plan-selection) and current
 regional prices. Measure execution duration and telemetry volume during your pilot.
 
 ### Include supporting resources

@@ -1,10 +1,10 @@
 # Setup reference
 
-[Documentation](../../docs/README.md) | [Deployment guide](../../docs/GETTING-STARTED.md) | [Troubleshooting](Troubleshooting.md)
+[Documentation](../../docs/en-us/README.md) | [Deployment guide](../../docs/en-us/GETTING-STARTED.md) | [Troubleshooting](Troubleshooting.md)
 
-Use the [deployment guide](../../docs/GETTING-STARTED.md) for your first deployment.
+Use the [deployment guide](../../docs/en-us/GETTING-STARTED.md) for your first deployment.
 This reference covers permissions, configuration, repeatable deployments, and maintenance.
-Use the [documentation index](../../docs/README.md) to choose between guides.
+Use the [documentation index](../../docs/en-us/README.md) to choose between guides.
 Provider-owned forks use this same launcher; see
 [Telephony provider guide (BYOT)](../../docs/en-us/Telephony%20provider%20guide-%20Bring%20Your%20Own%20Telephony%20%28BYOT%29.md).
 
@@ -30,7 +30,7 @@ Provider-owned forks use this same launcher; see
 - Network access to GitHub, Azure, Microsoft Graph, Key Vault, and Function deployment endpoints.
 - An available Linux FC1 or EP1 region with sufficient subscription quota.
 - Provider account access and the test and activation procedure for your tenant. See
-  [before deployment](../../docs/ONBOARDING.md#before-deployment).
+  [before deployment](../../docs/en-us/ONBOARDING.md#before-deployment).
 
 Install missing tools using the official
 [PowerShell](https://learn.microsoft.com/powershell/scripting/install/install-powershell) and
@@ -77,7 +77,7 @@ FC1 can scale to zero and cold-start. Its
 [free usage grant](https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan#billing)
 is subject to Azure's billing terms. EP1 incurs a baseline compute charge while idle.
 Both plans also use storage, Key Vault, and monitoring. Review the
-[cost estimate](../../docs/COST-CALCULATOR.md).
+[cost estimate](../../docs/en-us/COST-CALCULATOR.md).
 
 Press Enter to choose FC1 interactively. Unattended runs require `-ServicePlan`.
 To change plans, deploy with a different resource prefix. For an independent endpoint, also use
@@ -185,7 +185,7 @@ identify the endpoint ready for validation.
 
 For a new deployment, choose **Create a new application** during guided setup. The name defaults
 to **EPP Application**, and creation occurs after you approve the deployment plan.
-Follow the [download-and-run instructions](../../docs/GETTING-STARTED.md#2-download-and-run-the-setup-script).
+Follow the [download-and-run instructions](../../docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script).
 
 For an existing registration, supply its **Application (client) ID**.
 Unattended setup requires an existing `-ApplicationId`.
@@ -209,7 +209,7 @@ Incoming Microsoft caller authentication, app-role grants, encryption, and the F
 system-assigned identity remain required for both authentication modes.
 
 Exact existing issuer/subject/audience federation matches are reused. Other trusts are preserved.
-Complete [provider-side authorization](../../docs/ONBOARDING.md#complete-provider-authentication)
+Complete [provider-side authorization](../../docs/en-us/ONBOARDING.md#complete-provider-authentication)
 after deployment.
 
 ## Provider configuration
@@ -421,7 +421,7 @@ Open the timestamped `deployment-*.json` in `epp-output`. Keep it in restricted 
 
 C# is recorded as `csharp` in the summary and uses `dotnet` package tags.
 The deployment summary confirms setup completion. Verify
-[provider authorization and delivery](../../docs/ONBOARDING.md#validate-the-deployed-endpoint)
+[provider authorization and delivery](../../docs/en-us/ONBOARDING.md#validate-the-deployed-endpoint)
 before activation.
 
 ## Encryption certificate lifecycle
@@ -446,7 +446,7 @@ application one session at a time.
 <a id="step-3---manually-validate-and-activate-policy"></a>
 ## Activate the endpoint
 
-Complete [provider authorization and endpoint validation](../../docs/ONBOARDING.md#validate-the-deployed-endpoint)
+Complete [provider authorization and endpoint validation](../../docs/en-us/ONBOARDING.md#validate-the-deployed-endpoint)
 first. Then have the **Authentication Policy Administrator** use Microsoft's current
 telephony-provider configuration procedure for the tenant and channel.
 The [SMS](https://learn.microsoft.com/graph/api/smsauthenticationmethodconfiguration-update?view=graph-rest-beta)
