@@ -88,6 +88,7 @@ try {
         $script:GroupExists = $true
         $script:Sites = @('unit-function')
         $script:AppSettings = @(@{ name = 'SAMPLE_SERVICE_ID'; value = $sid })
+        $script:AppSettingsError = ''
         function script:Invoke-EppAz {
             [CmdletBinding(PositionalBinding = $false)]
             param([Parameter(Position = 0, ValueFromRemainingArguments)][string[]] $Arguments, [string] $Activity)
@@ -106,7 +107,10 @@ try {
                 }
                 '^group exists ' { return ConvertTo-Json -InputObject $script:GroupExists }
                 '^resource list ' { return ConvertTo-Json -InputObject $script:Sites }
-                '^functionapp config appsettings list ' { return ConvertTo-Json -InputObject $script:AppSettings }
+                '^functionapp config appsettings list ' {
+                    if ($script:AppSettingsError) { throw $script:AppSettingsError }
+                    return ConvertTo-Json -InputObject $script:AppSettings
+                }
                 '^bicep build ' { return '' }
                 default { throw "Unexpected Azure operation (no network): $command" }
             }
@@ -120,6 +124,10 @@ try {
         $script:AppSettings = @(@{ name = 'SAMPLE_SERVICE_ID'; value = $replacement })
         Assert-Throws { Invoke-EppDeployment -Inputs $inputs -Names $names -ProviderConfiguration $provider -Context @{} } 'environment settings changed after approval'
         $inputs.Remove('ExistingProviderEnvironment')
+        $script:AppSettingsError = 'settings-read-denied'; $script:Calls.Clear()
+        Assert-Throws { Invoke-EppDeployment -Inputs $inputs -Names $names -ProviderConfiguration $provider -Context @{} } 'settings-read-denied'
+        Assert ($script:Calls.Count -eq 3 -and $script:Calls[-1].StartsWith('functionapp config appsettings list ')) 'Stop before deployment if custom settings cannot be read.'
+        $script:AppSettingsError = ''
         $script:GroupExists = $false; $script:Calls.Clear()
         Assert ((Get-EppExistingAppSettings -Inputs $inputs -Names $names).Count -eq 0 -and $script:Calls.Count -eq 1) 'A new deployment must not query a missing resource group.'
         $script:GroupExists = $true

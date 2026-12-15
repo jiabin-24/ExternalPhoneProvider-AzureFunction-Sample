@@ -272,7 +272,18 @@ try {
         function script:Get-EppArmOperatorObjectId { param($Inputs); return $script:ArmOperator }
         function script:Initialize-EppGraphAccess { param($Inputs, $Context); return @{} }
         function script:Initialize-EppResourceProviders { param($Inputs) }
+        $script:ExistingSettings = @{}
+        function script:Get-EppExistingAppSettings { param($Inputs, $Names); return $script:ExistingSettings }
         foreach ($id in @('FC1', 'EP1')) {
+            $script:ExistingSettings = if ($id -eq 'FC1') { @{} } else { @{
+                ALIBABA_CLOUD_ACCESS_KEY_ID = '@Microsoft.KeyVault(SecretUri=https://unit.vault.azure.net/secrets/id/version)'
+                ALIBABA_CLOUD_ACCESS_KEY_SECRET = '@Microsoft.KeyVault(SecretUri=https://unit.vault.azure.net/secrets/secret/version)'
+                ALIYUN_SMS_SIGN_NAME = 'unit-sign'; ALIYUN_SMS_TEMPLATE_CODE = '100001'
+                CUSTOM_SECRET = 'private-test-value'; CUSTOM_EMPTY = ''
+                EPP_PROVIDER_SMS_ENDPOINT = 'https://old.example.com/'; FUNCTIONS_WORKER_RUNTIME = 'old-runtime'
+                EPP_PROVIDER_AUTH_MODE = 'old-auth'; EPP_PROVIDER_CHANNEL = 'sms'
+                EPP_ENCRYPTION_KEY_ID = 'old-key'; EPP_OUTBOUND_MI_CLIENT_ID = 'old-identity'
+            } }
             $inputs.ServicePlan = $id
             $script:Activities.Clear()
             Assert-Throws {
@@ -287,11 +298,22 @@ try {
             Assert ($script:DeploymentParameters.providerSettings.value.EPP_PROVIDER_TENANT_ID -ceq $provider.AccessTokenScopeTenant -and
                 $script:DeploymentParameters.providerSettings.value.EPP_PROVIDER_TENANT_ID -cne $provider.TenantId) 'Deploy the access-token authority rather than the Security Store tenant.'
             Assert (-not $script:DeploymentParameters.providerSettings.value.ContainsKey('EPP_PROVIDER_CHANNEL')) 'Bicep must not receive a channel restriction.'
+            $settings = $script:DeploymentParameters.providerSettings.value
+            Assert ($settings.EPP_PROVIDER_AUTH_MODE -ceq $inputs.ProviderAuthentication) 'The current authentication selection must replace any previous mode.'
+            foreach ($setting in @('FUNCTIONS_WORKER_RUNTIME', 'EPP_ENCRYPTION_KEY_ID', 'EPP_OUTBOUND_MI_CLIENT_ID')) {
+                Assert (-not $settings.ContainsKey($setting)) 'Stale setup-managed runtime, certificate and identity settings must not be preserved.'
+            }
+            foreach ($setting in @('ALIBABA_CLOUD_ACCESS_KEY_ID', 'ALIBABA_CLOUD_ACCESS_KEY_SECRET', 'ALIYUN_SMS_SIGN_NAME', 'ALIYUN_SMS_TEMPLATE_CODE', 'CUSTOM_SECRET', 'CUSTOM_EMPTY')) {
+                if ($id -eq 'EP1') { Assert ($settings[$setting] -ceq $script:ExistingSettings[$setting]) 'Preserve custom values, empty strings and versioned Key Vault references exactly.' }
+                else { Assert (-not $settings.ContainsKey($setting)) 'New deployments must not invent custom settings.' }
+            }
+            Assert (-not (Test-Path (Join-Path $Directory 'deployment.parameters.json'))) 'Remove sensitive deployment parameters even when deployment fails.'
         }
 
         if ($TemplatePath) {
             $template = Get-Content -LiteralPath $TemplatePath -Raw | ConvertFrom-Json -AsHashtable
             $inner = ($template.resources | Where-Object type -eq 'Microsoft.Resources/deployments').properties.template
+            Assert ($template.parameters.providerSettings.type -ceq 'secureObject' -and $inner.parameters.providerSettings.type -ceq 'secureObject') 'Preserved custom secrets must be secure parameters at both deployment scopes.'
             Assert (($inner.parameters.servicePlan.allowedValues -join ',') -ceq 'FC1,EP1') 'Bicep must restrict service plans to the two offered SKUs.'
             Assert ($inner.variables.isFlexConsumption -ceq "[equals(parameters('servicePlan'), 'FC1')]") 'The Flex condition must use the selected SKU.'
             $dotnetRuntime = $inner.variables.runtimes.dotnet

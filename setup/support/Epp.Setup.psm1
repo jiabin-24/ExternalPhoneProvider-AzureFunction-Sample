@@ -2731,8 +2731,8 @@ function Invoke-EppDeployment {
         [string] $AssetDirectory, [string] $WorkingDirectory, $Package, [string] $OutputDirectory
     )
 
+    $existing = Get-EppExistingAppSettings -Inputs $Inputs -Names $Names
     if ($Inputs.ContainsKey('ExistingProviderEnvironment')) {
-        $existing = Get-EppExistingAppSettings -Inputs $Inputs -Names $Names
         $current = @{}
         foreach ($name in $ProviderConfiguration.EnvironmentVariables.Keys) {
             if ($existing.Contains($name)) { $current[$name] = $existing[$name] }
@@ -2775,7 +2775,20 @@ function Invoke-EppDeployment {
     }
     $graphAccess = Initialize-EppGraphAccess -Inputs $Inputs -Context $Context
     Initialize-EppResourceProviders -Inputs $Inputs
-    $settings = @{} + $ProviderConfiguration.Settings
+    $settings = @{} + $existing
+    # Remove setup-owned optional settings so plan/runtime changes cannot retain stale values.
+    foreach ($name in @(
+        'AzureWebJobsStorage__accountName', 'AzureWebJobsStorage__credential',
+        'APPLICATIONINSIGHTS_CONNECTION_STRING', 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', 'KEY_VAULT_URL',
+        'EPP_EXPECTED_AUDIENCE', 'EPP_EXPECTED_ISSUER', 'EPP_EXPECTED_CLIENT_ID', 'EPP_TENANT_ID',
+        'EPP_ENCRYPTION_KEY_ID', 'EPP_DECRYPTION_KEY_PEM', 'EPP_OUTBOUND_CLIENT_ID', 'EPP_OUTBOUND_MI_CLIENT_ID',
+        'EPP_PROVIDER_NAME', 'EPP_PROVIDER_AUTH_MODE', 'EPP_PROVIDER_SMS_ENDPOINT', 'EPP_PROVIDER_VOICE_ENDPOINT',
+        'EPP_PROVIDER_ENDPOINT_REGION', 'EPP_PROVIDER_TIMEOUT_MS', 'EPP_PROVIDER_RETRY_INTERVAL_MS',
+        'EPP_PROVIDER_TENANT_ID', 'EPP_PROVIDER_SCOPE', 'EPP_PROVIDER_APP_ID', 'EPP_PROVIDER_CHANNEL',
+        'FUNCTIONS_EXTENSION_VERSION', 'FUNCTIONS_WORKER_RUNTIME', 'SCM_DO_BUILD_DURING_DEPLOYMENT',
+        'ENABLE_ORYX_BUILD', 'WEBSITE_RUN_FROM_PACKAGE', 'WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID', 'SCM_RUN_FROM_PACKAGE'
+    )) { $settings.Remove($name) }
+    foreach ($name in $ProviderConfiguration.Settings.Keys) { $settings[$name] = $ProviderConfiguration.Settings[$name] }
     $settings.EPP_PROVIDER_AUTH_MODE = $Inputs.ProviderAuthentication
     $parameters = @{
         resourceNames = @{ value = $Names }
@@ -2792,15 +2805,18 @@ function Invoke-EppDeployment {
         servicePlan = @{ value = $Inputs.ServicePlan }
     }
     $parameterPath = Join-Path $WorkingDirectory 'deployment.parameters.json'
-    @{ '$schema' = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'; contentVersion = '1.0.0.0'; parameters = $parameters } |
-        ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $parameterPath -Encoding utf8NoBOM
-    Write-Host 'Deployment may take several minutes. Keep this session open.' -ForegroundColor Cyan
     $deploymentName = "epp-$($Inputs.ResourcePrefix)-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
-    $outputs = Invoke-EppRegistrationRetry -Operation {
-        Invoke-EppAz -Activity 'Deploying Azure resources' deployment sub create --name $deploymentName `
-            --subscription $Inputs.SubscriptionId --location $Inputs.Location --template-file (Join-Path $AssetDirectory 'main.json') `
-            --parameters "@$parameterPath" --query properties.outputs --output json
-    } | ConvertFrom-Json
+    try {
+        @{ '$schema' = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'; contentVersion = '1.0.0.0'; parameters = $parameters } |
+            ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $parameterPath -Encoding utf8NoBOM
+        Write-Host 'Deployment may take several minutes. Keep this session open.' -ForegroundColor Cyan
+        $outputs = Invoke-EppRegistrationRetry -Operation {
+            Invoke-EppAz -Activity 'Deploying Azure resources' deployment sub create --name $deploymentName `
+                --subscription $Inputs.SubscriptionId --location $Inputs.Location --template-file (Join-Path $AssetDirectory 'main.json') `
+                --parameters "@$parameterPath" --query properties.outputs --output json
+        } | ConvertFrom-Json
+    }
+    finally { if (Test-Path -LiteralPath $parameterPath) { Remove-Item -LiteralPath $parameterPath -Force } }
     foreach ($mapping in @{ functionAppName = 'functionApp'; storageAccountName = 'storageAccount'; keyVaultName = 'keyVault'; resourceGroupName = 'resourceGroup' }.GetEnumerator()) {
         if ($outputs.($mapping.Key).value -cne $Names[$mapping.Value]) { throw 'Bicep outputs do not match the approved resource names. Stop and inspect the deployment.' }
     }

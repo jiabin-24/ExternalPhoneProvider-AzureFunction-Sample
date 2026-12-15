@@ -568,6 +568,7 @@ try {
                 return @{}
             }
             function script:Initialize-EppResourceProviders { param($Inputs) }
+            function script:Get-EppExistingAppSettings { param($Inputs, $Names); return @{} }
             function script:Assert-EppGraphAccess {
                 param($Inputs, $Certificate, $KeyId, $IdentifierUri, $CertificatePlan)
                 Assert-EppApplicationEncryption -Application $script:Application -Certificate $Certificate -KeyId $KeyId -Plan $CertificatePlan

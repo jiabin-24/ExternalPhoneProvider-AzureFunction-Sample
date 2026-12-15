@@ -8,6 +8,7 @@ param tenantId string
 param applicationId string
 param callerApplicationId string
 param deployerObjectId string
+@secure()
 param providerSettings object
 param packageBlobName string
 @allowed(['javascript', 'dotnet', 'python'])

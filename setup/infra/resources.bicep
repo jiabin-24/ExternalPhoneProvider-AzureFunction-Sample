@@ -5,6 +5,7 @@ param applicationId string
 param callerApplicationId string
 param deployerObjectId string
 param tokenVersion int
+@secure()
 param providerSettings object
 param packageBlobName string
 param language string
