@@ -145,8 +145,10 @@ public class SendOtpTests
         }));
     }
 
-    [Fact]
-    public async Task AliyunLiveUsesAccessKeyAndEvaluationSkipsAllProviderWork()
+    [Theory]
+    [InlineData("https://dysmsapi.aliyuncs.com/", "{\"Code\":\"OK\",\"BizId\":\"business-id\"}")]
+    [InlineData("https://dypnsapi.aliyuncs.com/", "{\"Code\":\"OK\",\"Success\":true,\"Model\":{\"BizId\":\"business-id\",\"VerifyCode\":\"001234\"}}")]
+    public async Task AliyunLiveUsesAccessKeyAndEvaluationSkipsAllProviderWork(string endpoint, string response)
     {
         using var rig = new HandlerRig();
         rig.Env["EPP_PROVIDER_NAME"] = "aliyun";
@@ -161,8 +163,8 @@ public class SendOtpTests
         rig.Env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "private-aliyun-secret";
         rig.Env["ALIYUN_SMS_SIGN_NAME"] = "Test signature";
         rig.Env["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST";
-        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://dysmsapi.aliyuncs.com/";
-        rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"Code\":\"OK\",\"BizId\":\"business-id\"}"));
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = endpoint;
+        rig.Http.Respond = _ => Task.FromResult(Json(200, response));
         AssertAccepted(await rig.Invoke(deliveryOverrides: context));
         Assert.Equal(1, rig.Http.Calls);
         Assert.Equal((0, 0), (rig.OAuthCalls, rig.Secrets.Calls));

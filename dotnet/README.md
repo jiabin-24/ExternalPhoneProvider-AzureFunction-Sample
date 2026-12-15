@@ -38,12 +38,12 @@ az bicep install
 
 在阿里云侧准备：
 
-- 具有短信 `SendSms` 调用权限的 RAM AccessKey ID 和 Secret。
-- 已审核短信签名、模板代码；模板只要求 `${code}`，不能要求其他模板参数。
+- 具有所选产品调用权限的 RAM AccessKey ID 和 Secret：短信服务需要 `dysms:SendSms`，号码认证服务需要 `dypns:SendSmsVerifyCode`。
+- 与所选产品匹配的签名和模板：短信服务使用已审核签名、只要求 `${code}` 的模板；号码认证服务使用系统赠送签名和匹配的赠送模板，支持 `code`、`min` 参数。两套产品的签名、模板不能混用。
 - 可接收测试短信的中国大陆手机号：11 位数字，可带 `+86` 前缀。
 - 若使用临时凭据，还需 STS SecurityToken 和过期前的外部刷新机制。
 
-该实现调用短信服务 `SendSms`，不是 `SendSmsVerifyCode`。请求必须携带字符串 `otp`，其前导零会保留并传入模板的 `code`；短信内容由阿里云模板生成，不直接发送 `message`。
+该实现按配置的域名选择 `SendSms` 或 `SendSmsVerifyCode`。请求必须携带字符串 `otp`，其前导零会保留并传入模板的 `code`；短信内容由阿里云模板生成，不直接发送 `message`。号码认证服务传入具体验证码，不使用 `##code##`，验证码仍由 Entra 核验，不调用阿里云的 `CheckSmsVerifyCode`。
 
 ## 2. 构建和测试
 
@@ -92,56 +92,7 @@ try {
 
 预期输出 ZIP 的完整路径和大小。该包为框架依赖的 .NET 11 Linux x64 发布包，根目录包含 `host.json`、`dotnet.dll`、`dotnet.runtimeconfig.json`、`worker.config.json`、`extensions.json` 和 `.azurefunctions`。函数元数据生成在程序集内，`worker.config.json` 中的 `workerIndexing` 为 `true`。不要直接压缩源码目录；若目标 ZIP 已存在，指定另一个输出文件名。
 
-## 4. 为部署脚本补齐阿里云配置
-
-当前 [提供商目录](../setup/providers/catalog.json) 没有阿里云条目。首次部署前，在本地仓库中完成以下配置。[Setup-Epp.ps1](../setup/Setup-Epp.ps1) 直接读取其所在 `setup` 目录，无需先提交或推送；流水线同样读取 Agent 检出的文件。配置中不要放入 AccessKey、私钥或本地设置。
-
-1. 在 `setup\providers\catalog.json` 的 `providers` 数组中追加下面的对象，保留现有条目：
-
-   ```json
-   {
-     "id": "aliyun",
-     "displayName": "Aliyun",
-     "file": "aliyun.json"
-   }
-   ```
-
-2. 新建 `setup\providers\aliyun.json`，内容如下：
-
-   ```json
-   {
-     "deployment": {
-       "enabled": true,
-       "providerName": "aliyun",
-       "languages": ["dotnet"],
-       "authentication": {
-         "mode": "apiKey",
-         "keyVaultSecretName": "aliyun-access-key-secret",
-         "identityKeyVaultSecretName": "aliyun-access-key-id"
-       },
-       "routes": {
-         "global": {
-           "smsEndpoint": "https://dysmsapi.aliyuncs.com/",
-           "voiceEndpoint": "https://dysmsapi.aliyuncs.com/",
-           "timeoutMilliseconds": 1500,
-           "retryIntervalSeconds": 0
-         },
-         "eu": {
-           "smsEndpoint": "https://dysmsapi.aliyuncs.com/",
-           "voiceEndpoint": "https://dysmsapi.aliyuncs.com/",
-           "timeoutMilliseconds": 1500,
-           "retryIntervalSeconds": 0
-         }
-       }
-     }
-   }
-   ```
-
-   `voiceEndpoint` 仅满足共享部署脚本的配置校验，不代表支持语音。两条路由都指向阿里云中国大陆短信服务；EU 租户不要将此视为 EU 数据驻留保障，部署前确认合规要求。
-
-3. 确认这两个配置文件已保存在本地 `setup\providers`。流水线部署时，将配置、匹配代码及部署脚本一并提交，由 Agent 检出完整仓库；仓库不需要公开。
-
-## 5. 部署到 Azure
+## 4. 部署到 Azure
 
 在仓库根目录替换占位符后运行；不要添加 `-ApproveDeployment`，先保留人工审批：
 
@@ -184,7 +135,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 部署失败时，使用相同的 `-ApplicationId` 和资源前缀重跑，不重新创建应用或删除资源组。应用客户端 ID 可从 `application-<client-id>.json` 找回。
 
 <a id="aliyun-sms-net-only"></a>
-## 6. 配置阿里云凭据和应用设置
+## 5. 配置阿里云凭据和应用设置
 
 部署完成后，还需要手动保存阿里云 AccessKey，并让 Function App 引用它。脚本创建的两个 Secret 值为 `CUSTOMER-ACTION-REQUIRED`，处于禁用状态，不能用于发送短信。
 
@@ -198,20 +149,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
     | --- | --- |
     | `EPP_PROVIDER_NAME` | `aliyun` |
     | `EPP_PROVIDER_AUTH_MODE` | `apiKey`，大小写保持一致 |
-    | `EPP_PROVIDER_SMS_ENDPOINT` | `https://dysmsapi.aliyuncs.com/`；HTTPS 根地址，不含查询参数 |
+    | `EPP_PROVIDER_SMS_ENDPOINT` | 短信服务：`https://dysmsapi.aliyuncs.com/`；号码认证服务：`https://dypnsapi.aliyuncs.com/`。仅支持这两个域名，使用 HTTPS 根地址，不含查询参数 |
     | `ALIBABA_CLOUD_ACCESS_KEY_ID` | `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/aliyun-access-key-id/<version>)` |
     | `ALIBABA_CLOUD_ACCESS_KEY_SECRET` | `@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/aliyun-access-key-secret/<version>)` |
-    | `ALIYUN_SMS_SIGN_NAME` | 已审核短信签名 |
-    | `ALIYUN_SMS_TEMPLATE_CODE` | 已审核模板代码 |
+    | `ALIYUN_SMS_SIGN_NAME` | 所选产品的签名：短信服务已审核签名，或号码认证服务赠送签名 |
+    | `ALIYUN_SMS_TEMPLATE_CODE` | 所选产品匹配的模板代码 |
     | `ALIBABA_CLOUD_SECURITY_TOKEN` | 仅临时凭据需要，使用对应的 Key Vault SecretUri 引用 |
     | `EPP_PROVIDER_TIMEOUT_MS` | 可选，默认 `1500`；最大 `2500` 毫秒 |
 
     保留脚本生成的 `AzureWebJobsStorage`、运行时和部署存储设置、`EPP_DECRYPTION_KEY_PEM`、`EPP_ENCRYPTION_KEY_ID` 及监视设置。不要把本地测试密钥复制到 Azure。
 
+    号码认证分支发送 `PhoneNumber`、`CountryCode=86`、`TemplateParam={"code":"<Entra otp>","min":"5"}` 和 `ValidTime=300`；这里的五分钟为阿里云参数，不改变 Entra 的验证码有效期。设置 `ReturnVerifyCode=false`、`AutoRetry=0`，不要求返回验证码、不自动更换签名重试；两个分支均不自动重发，也不在失败时切换另一套 API。号码认证响应需 HTTP 成功、`Code=OK` 且 `Success=true` 才视为接受发送，并读取 `Model.BizId`。
+
 4. 保存并重启 Function App，确认 Key Vault 引用解析成功。若解析失败，检查版本是否启用、Function 系统分配标识是否具有 **Key Vault Secrets User**，以及 Key Vault 网络访问是否允许该应用。
 5. 临时凭据更新时同步更新 ID、Secret 和 SecurityToken 引用；带版本引用不会自动切换到新版本。更新解密证书时也需协调应用注册中的公共证书，再重复评估与投递验证。
 
-## 7. 检查部署和入站身份验证
+## 6. 检查部署和入站身份验证
 
 1. Function App → **Functions**，确认存在 `SendOtp`。
 2. Function App → **Authentication**，确认下列设置，不要关闭 Easy Auth 来绕过测试失败：
@@ -237,7 +190,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 
 4. 由测试人员使用未经授权的调用方凭据验证拒绝行为，预期 `401` 或 `403`。普通 `az account get-access-token` 令牌不是获授权的 Microsoft 调用方，不能用来证明完整评估成功。
 
-## 8. 配置短信评估并验证
+## 7. 配置短信评估并验证
 
 使用 **Graph Explorer**（`https://developer.microsoft.com/graph/graph-explorer`），登录客户租户。该入口是操作工具，不需要另行阅读外部指南。以下使用 Microsoft Graph **beta**；beta API 可能变化且不受生产应用支持保障，生产变更前确认租户支持的管理流程。
 
@@ -274,6 +227,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 6. 通过租户提供的测试流程，让试点用户触发短信验证，并确认请求实际路由至当前 Function。获授权的测试操作人员也可使用租户支持的测试入口发送加密评估请求。
 
 用于核对测试请求的格式如下；不要把占位 JWE 当成有效请求直接发送：
+```
+URL: https://<function-host>/api/SendOtp
+```
 
 ```json
 {
@@ -292,7 +248,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 
 评估预期：`200`，响应中的 `nonce` 与解密后的值完全一致，`correlationId` 对应测试请求，`providerStatus` 为 `accepted`；Function 日志出现 `Evaluation request completed`，不调用阿里云。评估成功不证明 AccessKey、模板或短信投递可用。
 
-## 9. 实时验证、灰度和回滚
+## 8. 实时验证、灰度和回滚
 
 1. 评估通过后，提交完整 `telecomProviderSettings`，将 `isEvaluationModeEnabled` 设为 `false`，保持批准的小比例；PATCH 后 GET 核对。
 2. 使用受控手机号触发短信，确认 Function 收到字符串 OTP，并检查：

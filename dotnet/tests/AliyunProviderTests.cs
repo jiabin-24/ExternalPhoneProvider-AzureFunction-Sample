@@ -75,6 +75,53 @@ public class AliyunProviderTests
         Assert.Null(error.InnerException);
     }
 
+    [Theory]
+    [InlineData("+8613800138000", null)]
+    [InlineData("13800138000", "temporary-token")]
+    public async Task SendsExactEntraOtpInSignedVerificationRequest(string phone, string? token)
+    {
+        var env = Settings();
+        env["ALIBABA_CLOUD_SECURITY_TOKEN"] = token;
+        var provider = new AliyunProvider(env);
+        var credentials = await provider.FetchCredentialsAsync(new AppConfig());
+        using var handler = new ResponseHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Null(request.Content);
+            Assert.Equal("SendSmsVerifyCode", Assert.Single(request.Headers.GetValues("x-acs-action")));
+            Assert.Equal("2017-05-25", Assert.Single(request.Headers.GetValues("x-acs-version")));
+            Assert.Equal("dypnsapi.aliyuncs.com", request.Headers.Host);
+            Assert.Equal(token is not null, request.Headers.Contains("x-acs-security-token"));
+            if (token is not null) Assert.Equal(token, Assert.Single(request.Headers.GetValues("x-acs-security-token")));
+
+            var rawQuery = request.RequestUri!.OriginalString.Split('?')[1];
+            var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
+                .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
+            Assert.Equal(8, parameters.Count);
+            Assert.Equal("13800138000", parameters["PhoneNumber"]);
+            Assert.Equal("86", parameters["CountryCode"]);
+            Assert.Equal("Test signature", parameters["SignName"]);
+            Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
+            Assert.Equal("300", parameters["ValidTime"]);
+            Assert.Equal("false", parameters["ReturnVerifyCode"]);
+            Assert.Equal("0", parameters["AutoRetry"]);
+            using var template = JsonDocument.Parse(parameters["TemplateParam"]);
+            Assert.Equal("001234", template.RootElement.GetProperty("code").GetString());
+            Assert.Equal("5", template.RootElement.GetProperty("min").GetString());
+            Assert.Equal(2, template.RootElement.EnumerateObject().Count());
+            Assert.DoesNotContain("##code##", parameters["TemplateParam"]);
+            Assert.DoesNotContain("Your code", parameters["TemplateParam"]);
+            AssertSignature(request, rawQuery, "test-secret");
+            return Json(200, "{\"Code\":\"OK\",\"Success\":true,\"RequestId\":\"request-id\",\"Model\":{\"BizId\":\"business-id\"}}");
+        });
+        using var client = new HttpClient(handler);
+        var result = await provider.SendOtpAsync("sms", "https://dypnsapi.aliyuncs.com/",
+            Delivery() with { PhoneNumber = phone }, credentials, env, client, 1500);
+        Assert.Equal(Outcome.Continue, result.Outcome);
+        Assert.Equal("business-id", result.ProviderMessageId);
+        Assert.Equal(1, handler.Calls);
+    }
+
     [Fact]
     public async Task CredentialFetchHonorsCancellationAndReadsUpdatedSettings()
     {
@@ -116,6 +163,11 @@ public class AliyunProviderTests
     [InlineData("sms", "https://dysmsapi.aliyuncs.com/?existing=1", "001234", null)]
     [InlineData("sms", "https://dysmsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_SIGN_NAME")]
     [InlineData("sms", "https://dysmsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_TEMPLATE_CODE")]
+    [InlineData("sms", "https://dypnsapi.aliyuncs.com/", null, null)]
+    [InlineData("sms", "https://dypnsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_SIGN_NAME")]
+    [InlineData("sms", "https://dypnsapi.aliyuncs.com/", "001234", "ALIYUN_SMS_TEMPLATE_CODE")]
+    [InlineData("sms", "https://example.com/", "001234", null)]
+    [InlineData("sms", "https://dypnsapi.aliyuncs.com.example.com/", "001234", null)]
     public async Task InvalidConfigurationNeverSends(string channel, string endpoint, string? otp, string? missing)
     {
         var env = Settings();
@@ -153,14 +205,41 @@ public class AliyunProviderTests
         Assert.Equal(1, handler.Calls);
     }
 
-    [Fact]
-    public async Task TimeoutDoesNotRetry()
+    [Theory]
+    [InlineData(200, "{\"Code\":\"OK\",\"Success\":true,\"RequestId\":\"request-id\"}", Outcome.Continue, true, null)]
+    [InlineData(200, "{\"Code\":\"OK\",\"Success\":false}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{\"Code\":\"OK\"}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{\"Code\":\"isv.SMS_TEMPLATE_ILLEGAL\",\"Success\":true}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{\"Code\":\"ok\",\"Success\":true}", Outcome.Fail, true, "provider_rejected")]
+    [InlineData(200, "{}", Outcome.Fail, false, "unrecognized_provider_status")]
+    [InlineData(200, "null", Outcome.Fail, false, "unrecognized_provider_status")]
+    [InlineData(403, "{\"Code\":\"OK\",\"Success\":true}", Outcome.Fail, true, "provider_http_error")]
+    [InlineData(200, "invalid-json", Outcome.Fail, false, "invalid_provider_json")]
+    public async Task VerificationRequiresHttpSuccessExactOkAndSuccessFlag(
+        int status, string body, Outcome outcome, bool recognized, string? reason)
+    {
+        var env = Settings();
+        using var handler = new ResponseHandler(_ => Json(status, body));
+        using var client = new HttpClient(handler);
+        var result = await new AliyunProvider(env).SendOtpAsync("sms", "https://dypnsapi.aliyuncs.com/",
+            Delivery(), new ProviderCredentials("apiKey", "test-secret", "test-id"), env, client, 1500);
+        Assert.Equal(outcome, result.Outcome);
+        Assert.Equal(recognized, result.StatusRecognized);
+        Assert.Equal(reason, result.FailureReason);
+        if (outcome == Outcome.Continue) Assert.Equal("request-id", result.ProviderMessageId);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("https://dysmsapi.aliyuncs.com/")]
+    [InlineData("https://dypnsapi.aliyuncs.com/")]
+    public async Task TimeoutDoesNotRetry(string endpoint)
     {
         var env = Settings();
         using var handler = new TimeoutHandler();
         using var client = new HttpClient(handler);
         var error = await Assert.ThrowsAsync<PhoneProviderBase.ProviderSendException>(() =>
-            new AliyunProvider(env).SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/", Delivery(),
+            new AliyunProvider(env).SendOtpAsync("sms", endpoint, Delivery(),
                 new ProviderCredentials("apiKey", "test-secret", "test-id"), env, client, 25));
         Assert.Equal(504, error.StatusCode);
         Assert.Equal(1, handler.Calls);

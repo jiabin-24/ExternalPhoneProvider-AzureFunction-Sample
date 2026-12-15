@@ -10,13 +10,13 @@
     },
     "routes": {
       "global": {
-        "smsEndpoint": "https://dysmsapi.aliyuncs.com/",
+        "smsEndpoint": "https://dypnsapi.aliyuncs.com/",
         "voiceEndpoint": "https://dyvmsapi.aliyuncs.com/",
         "timeoutMilliseconds": 1500,
         "retryIntervalSeconds": 0
       },
       "eu": {
-        "smsEndpoint": "https://dysmsapi.aliyuncs.com/",
+        "smsEndpoint": "https://dypnsapi.aliyuncs.com/",
         "voiceEndpoint": "https://dyvmsapi.aliyuncs.com/",
         "timeoutMilliseconds": 1500,
         "retryIntervalSeconds": 0
