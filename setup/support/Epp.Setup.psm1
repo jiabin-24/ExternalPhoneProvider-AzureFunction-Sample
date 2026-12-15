@@ -2045,12 +2045,16 @@ function ConvertFrom-EppCertificateBundle {
         throw 'The certificate backing secret must belong to the same vault and certificate name.'
     }
     $policy = $Bundle['policy']
-    if ($Bundle['attributes'] -isnot [Collections.IDictionary] -or $Bundle['attributes']['enabled'] -ne $true -or
+    if ($Bundle['attributes'] -isnot [Collections.IDictionary] -or $Bundle['attributes']['enabled'] -ne $true) {
+        throw 'Use an enabled certificate. Setup will not overwrite an incompatible certificate.'
+    }
+    # Versioned certificate reads omit policy; the current policy cannot validate an older version.
+    if (($RequireSetupPolicy -or $null -ne $policy) -and (
         $policy -isnot [Collections.IDictionary] -or
         $policy['keyProperties'] -isnot [Collections.IDictionary] -or
         $policy['secretProperties'] -isnot [Collections.IDictionary] -or
         $policy['keyProperties']['keyType'] -cne 'RSA' -or $policy['keyProperties']['exportable'] -ne $true -or
-        $policy['secretProperties']['contentType'] -cne 'application/x-pem-file') {
+        $policy['secretProperties']['contentType'] -cne 'application/x-pem-file')) {
         throw 'Use an enabled certificate with exportable RSA and a PEM backing secret. Setup will not overwrite an incompatible certificate.'
     }
     $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($Bundle['cer']))
@@ -2133,6 +2137,44 @@ function Get-EppCertificateVault {
         throw 'The certificate vault must be in the specified subscription and the Function application tenant.'
     }
     return $vault
+}
+
+function Find-EppKeyVaultCertificate {
+    param([string] $VaultName, [string] $SubscriptionId, [byte[]] $Key)
+
+    if (-not $Key) { throw 'The selected app-registration certificate is unreadable.' }
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($Key)
+    try { $thumbprint = $certificate.Thumbprint }
+    finally { $certificate.Dispose() }
+    Write-Host "Searching existing certificate versions in Key Vault '$VaultName'..."
+    $certificates = Invoke-EppAz keyvault certificate list --vault-name $VaultName --subscription $SubscriptionId --output json |
+        ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($certificates -isnot [array]) { throw 'Key Vault returned an invalid certificate list.' }
+    $candidates = @(foreach ($entry in $certificates) {
+        $pattern = '^https://' + [regex]::Escape($VaultName) + '\.vault\.azure\.net/certificates/(?<name>[a-z0-9-]{1,127})(?:/[0-9a-f]{32})?$'
+        if ($entry['id'] -notmatch $pattern) { throw 'Key Vault returned an invalid certificate ID or a different vault.' }
+        $name = $Matches.name
+        # A renewed latest version may not be the version still registered in Entra.
+        $versions = Invoke-EppAz keyvault certificate list-versions --vault-name $VaultName --name $name `
+            --subscription $SubscriptionId --output json | ConvertFrom-Json -AsHashtable -NoEnumerate
+        if ($versions -isnot [array]) { throw 'Key Vault returned an invalid certificate-version list.' }
+        foreach ($version in $versions) {
+            if ($version['x509ThumbprintHex'] -ine $thumbprint -or
+                $version['attributes'] -isnot [Collections.IDictionary] -or $version['attributes']['enabled'] -ne $true) { continue }
+            $versionId = ConvertTo-EppKeyVaultObjectId $version['id'] certificates
+            if ($versionId.VaultName -ine $VaultName -or $versionId.Name -ine $name) {
+                throw 'Key Vault returned a certificate version from a different vault or name.'
+            }
+            $versionId.Id
+        }
+    }) | Select-Object -Unique
+    $candidates = @($candidates)
+    if ($candidates.Count -eq 1) {
+        Write-Host "Found existing certificate: $($candidates[0])"
+        return $candidates[0]
+    }
+    Write-Warning "Found $($candidates.Count) matching enabled certificate versions in '$VaultName'. Supply -KeyVaultCertificateId to select the exact version; no certificate will be created automatically."
+    return $null
 }
 
 function Get-EppCertificatePlan {
@@ -2224,7 +2266,18 @@ function Get-EppCertificatePlan {
             -Value $selectedId -DefaultValue $choices[0].id -AllowCancel -NonInteractive:$NonInteractive
         if (-not $selected) { return $null }
         $selectedKey = $encryptionKeys | Where-Object { [string]$_.KeyId -eq $selected.id }
-        $location = Read-EppInput -Name KeyVaultCertificateId -Value $KeyVaultCertificateId `
+        $location = $KeyVaultCertificateId
+        if (-not $location) {
+            $subscription = if ($KeyVaultSubscriptionId) { ConvertTo-EppGuid $KeyVaultSubscriptionId } else { $Inputs.SubscriptionId }
+            try {
+                $location = Find-EppKeyVaultCertificate -VaultName $Names.keyVault -SubscriptionId $subscription -Key $selectedKey.Key
+            }
+            catch {
+                if ($NonInteractive) { throw }
+                Write-Warning "Cannot discover the existing certificate: $($_.Exception.Message) Supply its versioned Key Vault URL."
+            }
+        }
+        $location = Read-EppInput -Name KeyVaultCertificateId -Value $location `
             -Hint 'Versioned certificate URL; type Cancel to cancel' -AllowCancel -NonInteractive:$NonInteractive
         if (-not $location) { return $null }
         $issued = $null
@@ -2965,6 +3018,7 @@ function Invoke-EppSetup {
         App-registration key ID to keep when reusing a certificate. Required for unattended reuse.
     .PARAMETER KeyVaultCertificateId
         Versioned Key Vault certificate URL for reuse, not a public certificate or secret value.
+        When omitted, search certificate versions in this deployment's Key Vault for a unique match.
     .PARAMETER KeyVaultSubscriptionId
         Subscription containing the reused certificate. Defaults to the deployment subscription.
     .PARAMETER ForceAuthentication

@@ -35,6 +35,9 @@ try {
         $script:ReferenceError = ''
         $script:AccessError = ''
         $script:RoleAssignments = @()
+        $script:CertificateItems = @()
+        $script:CertificateVersions = @()
+        $script:DiscoveryError = ''
         $script:Sleeps = 0
         function script:Write-Host {
             param([Parameter(ValueFromPipeline)] $Object, $ForegroundColor, [switch] $NoNewline)
@@ -79,6 +82,11 @@ try {
             $command = $Arguments -join ' '
             $script:Calls.Add($command)
             switch -Regex ($command) {
+                '^keyvault certificate list --' {
+                    if ($script:DiscoveryError) { throw $script:DiscoveryError }
+                    return ConvertTo-Json -InputObject $script:CertificateItems -Depth 8
+                }
+                '^keyvault certificate list-versions ' { return ConvertTo-Json -InputObject $script:CertificateVersions -Depth 8 }
                 '^keyvault certificate show ' {
                     if ($script:ReadError) { throw $script:ReadError }
                     if (-not $script:Exists) { throw '(CertificateNotFound) absent' }
@@ -86,7 +94,9 @@ try {
                         $name = $Arguments[[Array]::IndexOf($Arguments, '--name') + 1]
                         if (([Uri]$script:Bundle.id).Segments[2].TrimEnd('/') -cne $name) { throw '(CertificateNotFound) absent' }
                     }
-                    return $script:Bundle | ConvertTo-Json -Depth 8
+                    $response = $script:Bundle.Clone()
+                    if ($Arguments -contains '--id') { $response.policy = $null }
+                    return $response | ConvertTo-Json -Depth 8
                 }
                 '^keyvault certificate create ' {
                     if ($script:CreateError) { throw $script:CreateError }
@@ -216,6 +226,22 @@ try {
             Assert-Throws { Get-EppEncryptionCertificate @parameters } '\(Conflict\)'
             Assert (-not (Test-Path (Join-Path $Directory 'certificate-policy.json'))) 'Failed issuance left its temporary policy.'
             $script:CreateError = ''; $script:Exists = $true
+            Set-TestBundle $certificate
+            $versioned = Get-EppExistingEncryptionCertificate -CertificateId $certificateId -SubscriptionId $inputs.SubscriptionId
+            try {
+                Assert ($versioned.CertificateId -ceq $certificateId -and $versioned.Certificate.Thumbprint -ceq $certificate.Thumbprint) 'A versioned response without policy must preserve the exact certificate and version.'
+            }
+            finally { $versioned.Certificate.Dispose() }
+            $savedPolicy = $script:Bundle.policy
+            $script:Bundle.policy = $null
+            Assert-Throws { Get-EppEncryptionCertificate @parameters } 'incompatible certificate'
+            $script:Bundle.policy = $savedPolicy
+            $script:Bundle.attributes.enabled = $false
+            Assert-Throws { Get-EppExistingEncryptionCertificate -CertificateId $certificateId -SubscriptionId $inputs.SubscriptionId } 'enabled certificate'
+            $script:Bundle.attributes.enabled = $true
+            $script:Bundle.policy.keyProperties.exportable = $false
+            Assert-Throws { ConvertFrom-EppCertificateBundle -Bundle $script:Bundle } 'exportable RSA'
+            $script:Bundle.policy.keyProperties.exportable = $true
             foreach ($mutation in @(
                 { $script:Bundle.attributes.enabled = $false },
                 { $script:Bundle.policy.keyProperties.exportable = $false },
@@ -339,6 +365,38 @@ try {
             $singlePlan = Get-EppCertificatePlan @planArgs
             Assert ($singlePlan.KeyId -ceq $keyId -and $singlePlan.RemoveKeyIds.Count -eq 0) 'Interactive single-certificate reuse must retain its key ID.'
             Assert ($script:Answers.Count -eq 0) 'Single-certificate reuse should only ask for the action and location.'
+
+            $script:CertificateItems = @(@{ id = $certificateId.Substring(0, $certificateId.LastIndexOf('/')) })
+            $script:CertificateVersions = @(
+                @{ id = $certificateId; x509ThumbprintHex = $certificate.Thumbprint.ToLowerInvariant(); attributes = @{ enabled = $true } },
+                @{ id = $certificateId.Replace(('a' * 32), ('c' * 32)); x509ThumbprintHex = $other.Thumbprint; attributes = @{ enabled = $true } }
+            )
+            $script:Calls.Clear(); $script:Prompts.Clear()
+            $script:Answers.Enqueue('Reuse')
+            $discovered = Get-EppCertificatePlan @planArgs
+            Assert ($discovered.CertificateId -ceq $certificateId -and $discovered.KeyId -ceq $keyId) 'Discover the registered certificate even when a newer version differs.'
+            Assert ($script:Prompts.Count -eq 1 -and $script:Answers.Count -eq 0) 'Successful discovery must not prompt for a Key Vault URL.'
+            Assert (@($script:Calls | Where-Object { $_ -like 'keyvault certificate list*' }).Count -eq 2) 'Discover certificate names and all versions through metadata queries.'
+            Assert (@($script:Calls | Where-Object { $_ -match 'create|secret show' }).Count -eq 0) 'Discovery must not create certificates or retrieve private keys.'
+            $discovered = Get-EppCertificatePlan @planArgs -CertificateAction Reuse -EncryptionKeyId $keyId -NonInteractive
+            Assert ($discovered.CertificateId -ceq $certificateId) 'Unattended reuse may discover the certificate URL when the key ID is explicit.'
+            $script:Calls.Clear()
+            $null = Get-EppCertificatePlan @planArgs @reuseArgs -NonInteractive
+            Assert (@($script:Calls | Where-Object { $_ -like 'keyvault certificate list*' }).Count -eq 0) 'An explicit certificate URL must bypass discovery.'
+
+            $script:CertificateVersions[0].attributes.enabled = $false
+            Assert-Throws { Get-EppCertificatePlan @planArgs -CertificateAction Reuse -EncryptionKeyId $keyId -NonInteractive } '\-KeyVaultCertificateId is required'
+            $script:CertificateVersions[0].attributes.enabled = $true
+            $script:CertificateVersions += @{ id = $certificateId.Replace(('a' * 32), ('d' * 32)); x509ThumbprintHex = $certificate.Thumbprint; attributes = @{ enabled = $true } }
+            $script:Answers.Enqueue('Reuse'); $script:Answers.Enqueue($certificateId)
+            $manual = Get-EppCertificatePlan @planArgs
+            Assert ($manual.CertificateId -ceq $certificateId -and $script:Answers.Count -eq 0) 'Ambiguous matches must require an explicit URL, not an arbitrary version.'
+            $script:DiscoveryError = 'Certificate list access denied'
+            Assert-Throws { Get-EppCertificatePlan @planArgs -CertificateAction Reuse -EncryptionKeyId $keyId -NonInteractive } 'access denied'
+            $script:Answers.Enqueue('Reuse'); $script:Answers.Enqueue($certificateId)
+            $manual = Get-EppCertificatePlan @planArgs
+            Assert ($manual.CertificateId -ceq $certificateId -and $script:Answers.Count -eq 0) 'Discovery failure must allow explicit reuse interactively.'
+            $script:DiscoveryError = ''; $script:CertificateItems = @(); $script:CertificateVersions = @()
 
             $script:Application.KeyCredentials = @($first, (New-TestCredential $other $secondId), (New-TestCredential $certificate $thirdId), $signing)
             $script:Answers.Enqueue('  ')

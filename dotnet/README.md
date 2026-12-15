@@ -109,6 +109,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
     -TenantId $tenantId `
     -SubscriptionId $subscriptionId `
     -Provider aliyun `
+    -Location eastasia `
     -Language csharp `
     -ServicePlan FC1 `
     -ResourcePrefix epp `
@@ -123,6 +124,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
 3. 检查租户、订阅、区域、资源名称、阿里云地址、包路径、权限和证书操作，再输入 `Yes`。
     - 资源前缀为 2–8 位小写字母或数字，以字母开头。
 4. 若已有加密证书，要保留时明确选择 **Reuse**。默认 **Replace** 会影响共享该应用的其他终结点。
+    - 复用时自动查询当前订阅、应用和资源前缀对应的 Key Vault，查找与所选已注册证书匹配的唯一启用版本，包括非最新版本，并继续验证公钥、有效期和私钥引用元数据。
+    - 未找到唯一匹配或查询失败时，交互模式才要求输入带版本的证书 URL；非交互模式报错，不会自动创建新证书。使用其他 Vault 或更改资源前缀时，可显式传入 `-KeyVaultCertificateId`；自动查询需要证书列表读取权限。
 5. 等待部署和 Function 注册验证完成，不要以 ZIP 上传完成作为成功标准。
 
 部署完成后，确认并保存以下内容：

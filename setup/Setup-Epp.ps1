@@ -58,6 +58,7 @@
     App-registration key ID to keep when reusing a certificate. Required for unattended reuse.
 .PARAMETER KeyVaultCertificateId
     Versioned Key Vault certificate URL for reuse, not a public certificate file or secret value.
+    When omitted, search certificate versions in this deployment's Key Vault for a unique match.
 .PARAMETER KeyVaultSubscriptionId
     Subscription containing the reused certificate's vault. Defaults to the deployment subscription.
 .EXAMPLE

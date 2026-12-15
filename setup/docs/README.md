@@ -266,11 +266,18 @@ to keep or remove. Unattended runs with existing encryption credentials require 
 ### Reuse a certificate
 
 1. Select **Reuse** and the registered encryption key ID.
-2. In **Key Vault** > **Certificates** > **certificate** > **version**, copy the
-   **Certificate Identifier**:
-   `https://<vault>.vault.azure.net/certificates/<name>/<version>`.
-3. Supply `-KeyVaultSubscriptionId` if that vault is in another subscription in the same tenant.
-4. Review the matching certificate and required vault permissions in the deployment plan.
+2. Setup automatically searches certificate-version metadata in the Key Vault named for the
+   current subscription, application, and resource prefix. A unique enabled version matching
+   the selected registered certificate is reused, even when it is not the latest version.
+   This requires certificate list permissions as well as the existing reuse permissions.
+   No private-key values are retrieved during discovery.
+3. If no unique match is found or discovery fails, interactive setup asks for the versioned
+   **Certificate Identifier** from **Key Vault** > **Certificates** > **certificate** > **version**:
+   `https://<vault>.vault.azure.net/certificates/<name>/<version>`. Unattended setup fails rather
+   than guessing. Supply `-KeyVaultCertificateId` to bypass discovery, including for another
+   vault or a changed resource prefix.
+4. Supply `-KeyVaultSubscriptionId` if that vault is in another subscription in the same tenant.
+5. Review the matching certificate and required vault permissions in the deployment plan.
 
 The certificate must exactly match the registered certificate. It must use exportable RSA
 of at least 2048 bits and an enabled, certificate-managed PEM backing secret.
