@@ -22,9 +22,12 @@ public class AliyunProviderTests
         new("+8613800138000", "Your code is 001234.", "sms", "message-id", "correlation-id", "zh-CN", "001234");
 
     [Theory]
-    [InlineData("+8613800138000", null)]
-    [InlineData("13800138000", "temporary-token")]
-    public async Task SendsExactEntraOtpInSignedSendSmsRequest(string phone, string? token)
+    [InlineData("+8613800138000", "8613800138000", null)]
+    [InlineData("13800138000", "13800138000", "temporary-token")]
+    [InlineData("+85291234567", "85291234567", null)]
+    [InlineData("+16501234567", "16501234567", null)]
+    [InlineData("0016501234567", "16501234567", null)]
+    public async Task SendsExactEntraOtpInSignedSendSmsRequest(string phone, string expectedPhone, string? token)
     {
         var env = Settings();
         env["ALIBABA_CLOUD_SECURITY_TOKEN"] = token;
@@ -44,7 +47,7 @@ public class AliyunProviderTests
             var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
                 .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
             Assert.Equal(4, parameters.Count);
-            Assert.Equal(phone, parameters["PhoneNumbers"]);
+            Assert.Equal(expectedPhone, parameters["PhoneNumbers"]);
             Assert.Equal("Test signature", parameters["SignName"]);
             Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
             using var template = JsonDocument.Parse(parameters["TemplateParam"]);
@@ -77,9 +80,17 @@ public class AliyunProviderTests
     }
 
     [Theory]
-    [InlineData("+8613800138000", null)]
-    [InlineData("13800138000", "temporary-token")]
-    public async Task SendsExactEntraOtpInSignedVerificationRequest(string phone, string? token)
+    [InlineData("+8613800138000", "13800138000", "86", null)]
+    [InlineData("13800138000", "13800138000", null, "temporary-token")]
+    [InlineData("+16501234567", "6501234567", "1", null)]
+    [InlineData("+447911123456", "7911123456", "44", null)]
+    [InlineData("+85291234567", "91234567", "852", null)]
+    [InlineData("008613800138000", "13800138000", "86", null)]
+    [InlineData("0085291234567", "91234567", "852", null)]
+    [InlineData("  +12425551234  ", "2425551234", "1", null)]
+    [InlineData("+390212345678", "0212345678", "39", null)]
+    public async Task SendsExactEntraOtpInSignedVerificationRequest(
+        string phone, string expectedPhone, string? countryCode, string? token)
     {
         var env = Settings();
         env["ALIBABA_CLOUD_SECURITY_TOKEN"] = token;
@@ -98,9 +109,10 @@ public class AliyunProviderTests
             var rawQuery = request.RequestUri!.OriginalString.Split('?')[1];
             var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
                 .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
-            Assert.Equal(8, parameters.Count);
-            Assert.Equal(phone, parameters["PhoneNumber"]);
-            Assert.Equal("86", parameters["CountryCode"]);
+            Assert.Equal(countryCode is null ? 7 : 8, parameters.Count);
+            Assert.Equal(expectedPhone, parameters["PhoneNumber"]);
+            if (countryCode is null) Assert.False(parameters.ContainsKey("CountryCode"));
+            else Assert.Equal(countryCode, parameters["CountryCode"]);
             Assert.Equal("Test signature", parameters["SignName"]);
             Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
             Assert.Equal("300", parameters["ValidTime"]);
@@ -140,15 +152,20 @@ public class AliyunProviderTests
     }
 
     [Theory]
-    [InlineData("+15551234567", false)]
-    [InlineData("+85291234567", false)]
-    [InlineData("1380013800", false)]
-    [InlineData("1380013800x", false)]
-    [InlineData("+15551234567", true)]
-    [InlineData("+85291234567", true)]
-    [InlineData("1380013800", true)]
-    [InlineData("1380013800x", true)]
-    public async Task PhoneValidationIsLeftToAliyunAndRejectionIsLogged(string phone, bool isVerification)
+    [InlineData("+15551234567", false, "15551234567", null)]
+    [InlineData("+85291234567", false, "85291234567", null)]
+    [InlineData("1380013800", false, "1380013800", null)]
+    [InlineData("1380013800x", false, "1380013800x", null)]
+    [InlineData("+15551234567", true, "5551234567", "1")]
+    [InlineData("+85291234567", true, "91234567", "852")]
+    [InlineData("1380013800", true, "1380013800", null)]
+    [InlineData("1380013800x", true, "1380013800x", null)]
+    [InlineData("+999123456", true, "+999123456", null)]
+    [InlineData("+", true, "+", null)]
+    [InlineData("8613800138000", true, "8613800138000", null)]
+    [InlineData("+861x", true, "1x", "86")]
+    public async Task PhoneValidationIsLeftToAliyunAndRejectionIsLogged(
+        string phone, bool isVerification, string expectedPhone, string? countryCode)
     {
         var env = Settings();
         var logger = new CapturingLogger();
@@ -157,7 +174,9 @@ public class AliyunProviderTests
             var parameters = request.RequestUri!.OriginalString.Split('?')[1].Split('&')
                 .Select(pair => pair.Split('=', 2))
                 .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
-            Assert.Equal(phone, parameters[isVerification ? "PhoneNumber" : "PhoneNumbers"]);
+            Assert.Equal(expectedPhone, parameters[isVerification ? "PhoneNumber" : "PhoneNumbers"]);
+            if (countryCode is null) Assert.False(parameters.ContainsKey("CountryCode"));
+            else Assert.Equal(countryCode, parameters["CountryCode"]);
             return Json(200, "{\"Code\":\"isv.MOBILE_NUMBER_ILLEGAL\",\"Success\":false}");
         });
         using var client = new HttpClient(handler);
