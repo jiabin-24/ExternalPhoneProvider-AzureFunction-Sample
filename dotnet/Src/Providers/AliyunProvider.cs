@@ -1,18 +1,12 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
-using PhoneNumbers;
 
 namespace Epp.Otp.Providers;
 
 public sealed class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
 {
-    private static readonly HashSet<string> CallingCodes = PhoneNumberUtil.GetInstance()
-        .GetSupportedCallingCodes().Select(code => code.ToString(CultureInfo.InvariantCulture))
-        .ToHashSet(StringComparer.Ordinal);
-
     public override string Name => "aliyun";
     public override string AuthenticationMode => "apiKey";
 
@@ -55,7 +49,7 @@ public sealed class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
         if (string.IsNullOrWhiteSpace(delivery.Otp))
             throw new InvalidOperationException("Aliyun requires the Entra-provided otp.");
 
-        var (phone, countryCode) = NormalizePhoneNumber(delivery.PhoneNumber, isVerification);
+        var (phone, countryCode) = PhoneNumberHelper.NormalizeForDelivery(delivery.PhoneNumber, isVerification);
         var template = new Dictionary<string, string> { ["code"] = delivery.Otp };
         if (isVerification) template["min"] = "5";
         var parameters = new Dictionary<string, string>
@@ -88,26 +82,6 @@ public sealed class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
             request.Dispose();
             throw;
         }
-    }
-
-    private static (string PhoneNumber, string? CountryCode) NormalizePhoneNumber(
-        string phone, bool isVerification)
-    {
-        phone = phone.Trim();
-        var prefixLength = phone.StartsWith('+') ? 1
-            : phone.StartsWith("00", StringComparison.Ordinal) ? 2 : 0;
-        if (prefixLength == 0) return (phone, null);
-
-        var internationalNumber = phone[prefixLength..];
-        if (!isVerification) return (internationalNumber, null);
-
-        for (var length = 1; length <= 3 && length < internationalNumber.Length; length++)
-        {
-            var countryCode = internationalNumber[..length];
-            if (CallingCodes.Contains(countryCode))
-                return (internationalNumber[length..], countryCode);
-        }
-        return (phone, null);
     }
 
     private static ProviderResult MapResponse(Response? payload, HttpStatusCode httpStatus, bool isVerification)

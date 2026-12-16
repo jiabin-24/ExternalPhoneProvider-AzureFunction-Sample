@@ -176,6 +176,72 @@ public class SendOtpTests
     }
 
     [Theory]
+    [InlineData(null, false)]
+    [InlineData(" , ", false)]
+    [InlineData("+8613900139000", false)]
+    [InlineData("13800138000", true)]
+    [InlineData(" 13900139000, 13800138000 ", true)]
+    [InlineData("3800138000", false)]
+    [InlineData("13800138000", false, "+113800138000")]
+    [InlineData("11987654321", true, "+5511987654321")]
+    [InlineData("11987654321", true, "005511987654321")]
+    [InlineData("11987654321", false, "+55119876543210")]
+    [InlineData("11987654321", false, "+99911987654321")]
+    [InlineData("11987654321", false, "5511987654321")]
+    [InlineData("+8613800138000", false, "+113800138000")]
+    [InlineData("+8613800138000", true)]
+    [InlineData(" +8613900139000, , +8613800138000 ,", true)]
+    public async Task EvaluationPhoneAllowlistControlsAliyunDelivery(
+        string? allowlist, bool sends, string phoneNumber = "+8613800138000")
+    {
+        using var rig = new HandlerRig();
+        rig.Env["EvaluationUsers"] = allowlist;
+        rig.Env["EPP_PROVIDER_NAME"] = "aliyun";
+        rig.Env["EPP_PROVIDER_AUTH_MODE"] = "apiKey";
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://dysmsapi.aliyuncs.com/";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_ID"] = "private-aliyun-id";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "private-aliyun-secret";
+        rig.Env["ALIYUN_SMS_SIGN_NAME"] = "Test signature";
+        rig.Env["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST";
+        rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"Code\":\"OK\",\"BizId\":\"business-id\"}"));
+        var context = JsonSerializer.SerializeToElement(new { phoneNumber, otp = "001234" });
+
+        AssertAccepted(await rig.Invoke("evaluation", deliveryOverrides: context));
+        Assert.Equal(sends ? 1 : 0, rig.Http.Calls);
+        Assert.Equal(!sends, rig.Log.Entries.Any(entry => entry.EventId.Name == "evaluation_completed"));
+        if (sends)
+        {
+            rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"Code\":\"isv.BUSINESS_LIMIT_CONTROL\"}"));
+            var failure = await rig.Invoke("evaluation", deliveryOverrides: context);
+            Assert.IsType<EndpointErrorResponse>(failure.Value);
+            Assert.True(failure.StatusCode >= 400);
+            Assert.Equal(2, rig.Http.Calls);
+        }
+        var logs = string.Join("\n", rig.Log.Messages) + JsonSerializer.Serialize(rig.Log.Records);
+        Assert.DoesNotContain("13800138000", logs);
+        Assert.DoesNotContain("001234", logs);
+    }
+
+    [Fact]
+    public async Task AllowlistedEvaluationWithoutOtpReportsFailureWithoutSending()
+    {
+        using var rig = new HandlerRig();
+        rig.Env["EvaluationUsers"] = Phone;
+        rig.Env["EPP_PROVIDER_NAME"] = "aliyun";
+        rig.Env["EPP_PROVIDER_AUTH_MODE"] = "apiKey";
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://dysmsapi.aliyuncs.com/";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_ID"] = "private-aliyun-id";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "private-aliyun-secret";
+        rig.Env["ALIYUN_SMS_SIGN_NAME"] = "Test signature";
+        rig.Env["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST";
+
+        var result = await rig.Invoke("evaluation");
+        Assert.IsType<EndpointErrorResponse>(result.Value);
+        Assert.True(result.StatusCode >= 400);
+        Assert.Equal(0, rig.Http.Calls);
+    }
+
+    [Theory]
     [InlineData("telesign", null)]
     [InlineData("telesign", "sms")]
     [InlineData("telesign", "voice")]

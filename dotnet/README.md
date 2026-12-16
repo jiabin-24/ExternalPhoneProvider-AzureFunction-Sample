@@ -159,6 +159,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Subscription selection failed.' }
     | `ALIYUN_SMS_TEMPLATE_CODE` | 所选产品匹配的模板代码 |
     | `ALIBABA_CLOUD_SECURITY_TOKEN` | 仅临时凭据需要，使用对应的 Key Vault SecretUri 引用 |
     | `EPP_PROVIDER_TIMEOUT_MS` | 可选，默认 `1500`；最大 `2500` 毫秒 |
+    | `EvaluationUsers` | 可选，评估模式真实发送的手机号白名单，多个用英文逗号分隔，例如 `13800138000,+8613900139000`。不是 UPN；忽略名单项两端空格。完整号码精确匹配；11 位纯数字也可匹配解析国际号码后去掉国家区号的本地号码。未配置或未命中时不调用提供商 |
 
     保留脚本生成的 `AzureWebJobsStorage`、运行时和部署存储设置、`EPP_DECRYPTION_KEY_PEM`、`EPP_ENCRYPTION_KEY_ID` 及监视设置。不要把本地测试密钥复制到 Azure。
 

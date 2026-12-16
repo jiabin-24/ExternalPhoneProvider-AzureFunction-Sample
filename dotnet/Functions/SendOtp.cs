@@ -177,8 +177,8 @@ public sealed class SendOtp
                 correlationId);
         }
 
-        // Evaluation proves validation/decryption without requiring any provider configuration.
-        if (payload.IsEvaluation)
+        // Only explicitly allowlisted numbers may trigger delivery during evaluation.
+        if (payload.IsEvaluation && !config.IsEvaluationUser(context.PhoneNumber!))
         {
             OtpLog.EvaluationCompleted(_log);
             return new EndpointSuccessResponse(context.Nonce!, correlationId);

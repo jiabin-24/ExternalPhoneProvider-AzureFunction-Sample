@@ -14,6 +14,18 @@ public sealed class AppConfig
     public string? OutboundManagedIdentityClientId { get; init; }
     // Keep the raw value; SendOtp owns timeout normalization.
     public string? ProviderTimeoutMs { get; init; }
+    public string[] EvaluationUsers { get; init; } = [];
+
+    public bool IsEvaluationUser(string phoneNumber)
+    {
+        if (EvaluationUsers.Contains(phoneNumber, StringComparer.Ordinal)) return true;
+        var nationalNumbers = EvaluationUsers.Where(number =>
+            number.Length == 11 && number.All(char.IsAsciiDigit));
+        if (!nationalNumbers.Any()) return false;
+
+        var nationalNumber = PhoneNumberHelper.GetNationalNumber(phoneNumber);
+        return nationalNumber is not null && nationalNumbers.Contains(nationalNumber, StringComparer.Ordinal);
+    }
 
     public static AppConfig Read(IEnv env) => new()
     {
@@ -28,5 +40,7 @@ public sealed class AppConfig
         OutboundClientId = env.Get("EPP_OUTBOUND_CLIENT_ID")?.Trim(),
         OutboundManagedIdentityClientId = env.Get("EPP_OUTBOUND_MI_CLIENT_ID")?.Trim(),
         ProviderTimeoutMs = env.Get("EPP_PROVIDER_TIMEOUT_MS"),
+        EvaluationUsers = (env.Get("EvaluationUsers") ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
     };
 }
