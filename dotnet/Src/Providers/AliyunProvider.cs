@@ -50,10 +50,6 @@ public sealed class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
             throw new InvalidOperationException("Aliyun requires the Entra-provided otp.");
 
         var phone = delivery.PhoneNumber.Trim();
-        if (phone.StartsWith("+86", StringComparison.Ordinal)) phone = phone[3..];
-        if (phone.Length != 11 || phone[0] != '1' || phone.Any(c => c < '0' || c > '9'))
-            throw new InvalidOperationException("Aliyun requires a mainland China mobile number.");
-
         var template = new Dictionary<string, string> { ["code"] = delivery.Otp };
         if (isVerification) template["min"] = "5";
         var parameters = new Dictionary<string, string>

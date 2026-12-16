@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Epp.Otp.Providers;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Epp.Otp.Tests;
@@ -43,7 +44,7 @@ public class AliyunProviderTests
             var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
                 .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
             Assert.Equal(4, parameters.Count);
-            Assert.Equal("13800138000", parameters["PhoneNumbers"]);
+            Assert.Equal(phone, parameters["PhoneNumbers"]);
             Assert.Equal("Test signature", parameters["SignName"]);
             Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
             using var template = JsonDocument.Parse(parameters["TemplateParam"]);
@@ -98,7 +99,7 @@ public class AliyunProviderTests
             var parameters = rawQuery.Split('&').Select(pair => pair.Split('=', 2))
                 .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
             Assert.Equal(8, parameters.Count);
-            Assert.Equal("13800138000", parameters["PhoneNumber"]);
+            Assert.Equal(phone, parameters["PhoneNumber"]);
             Assert.Equal("86", parameters["CountryCode"]);
             Assert.Equal("Test signature", parameters["SignName"]);
             Assert.Equal("SMS_TEST", parameters["TemplateCode"]);
@@ -139,19 +140,38 @@ public class AliyunProviderTests
     }
 
     [Theory]
-    [InlineData("+15551234567")]
-    [InlineData("1380013800")]
-    [InlineData("1380013800x")]
-    public async Task UnsupportedPhoneNumbersFailBeforeHttp(string phone)
+    [InlineData("+15551234567", false)]
+    [InlineData("+85291234567", false)]
+    [InlineData("1380013800", false)]
+    [InlineData("1380013800x", false)]
+    [InlineData("+15551234567", true)]
+    [InlineData("+85291234567", true)]
+    [InlineData("1380013800", true)]
+    [InlineData("1380013800x", true)]
+    public async Task PhoneValidationIsLeftToAliyunAndRejectionIsLogged(string phone, bool isVerification)
     {
         var env = Settings();
-        using var handler = new ResponseHandler(_ => Json(200, "{\"Code\":\"OK\"}"));
+        var logger = new CapturingLogger();
+        using var handler = new ResponseHandler(request =>
+        {
+            var parameters = request.RequestUri!.OriginalString.Split('?')[1].Split('&')
+                .Select(pair => pair.Split('=', 2))
+                .ToDictionary(pair => Uri.UnescapeDataString(pair[0]), pair => Uri.UnescapeDataString(pair[1]));
+            Assert.Equal(phone, parameters[isVerification ? "PhoneNumber" : "PhoneNumbers"]);
+            return Json(200, "{\"Code\":\"isv.MOBILE_NUMBER_ILLEGAL\",\"Success\":false}");
+        });
         using var client = new HttpClient(handler);
-        await Assert.ThrowsAsync<PhoneProviderBase.ProviderSendException>(() =>
-            new AliyunProvider(env).SendOtpAsync("sms", "https://dysmsapi.aliyuncs.com/",
-                Delivery() with { PhoneNumber = phone }, new ProviderCredentials("apiKey", "test-secret", "test-id"),
-                env, client, 1500));
-        Assert.Equal(0, handler.Calls);
+        var endpoint = isVerification ? "https://dypnsapi.aliyuncs.com/" : "https://dysmsapi.aliyuncs.com/";
+        var result = await new AliyunProvider(env).SendOtpAsync("sms", endpoint,
+            Delivery() with { PhoneNumber = phone }, new ProviderCredentials("apiKey", "test-secret", "test-id"),
+            env, client, 1500, logger);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(Outcome.Fail, result.Outcome);
+        Assert.Equal("provider_rejected", result.FailureReason);
+        var state = Assert.Single(logger.ProcessedResponses);
+        Assert.Equal("isv.MOBILE_NUMBER_ILLEGAL", state["ProviderStatus"]);
+        Assert.Equal("provider_rejected", state["FailureReason"]);
+        Assert.Equal(200, state["ProviderHttpStatus"]);
     }
 
     [Theory]
@@ -299,6 +319,20 @@ public class AliyunProviderTests
             Calls++;
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new InvalidOperationException("Timeout cancellation did not occur.");
+        }
+    }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<Dictionary<string, object?>> ProcessedResponses { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Name == "provider_response_processed"
+                && state is IEnumerable<KeyValuePair<string, object?>> values)
+                ProcessedResponses.Add(values.ToDictionary(pair => pair.Key, pair => pair.Value));
         }
     }
 }

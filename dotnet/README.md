@@ -40,7 +40,7 @@ az bicep install
 
 - 具有所选产品调用权限的 RAM AccessKey ID 和 Secret：短信服务需要 `dysms:SendSms`，号码认证服务需要 `dypns:SendSmsVerifyCode`。
 - 与所选产品匹配的签名和模板：短信服务使用已审核签名、只要求 `${code}` 的模板；号码认证服务使用系统赠送签名和匹配的赠送模板，支持 `code`、`min` 参数。两套产品的签名、模板不能混用。
-- 可接收测试短信的中国大陆手机号：11 位数字，可带 `+86` 前缀。
+- 可接收测试短信、符合所选阿里云产品要求的手机号；国际及港澳台短信需使用对应的签名和模板。
 - 若使用临时凭据，还需 STS SecurityToken 和过期前的外部刷新机制。
 
 该实现按配置的域名选择 `SendSms` 或 `SendSmsVerifyCode`。请求必须携带字符串 `otp`，其前导零会保留并传入模板的 `code`；短信内容由阿里云模板生成，不直接发送 `message`。号码认证服务传入具体验证码，不使用 `##code##`，验证码仍由 Entra 核验，不调用阿里云的 `CheckSmsVerifyCode`。
