@@ -252,6 +252,19 @@ URL: https://<function-host>/api/SendOtp
 
 评估预期：`200`，响应中的 `nonce` 与解密后的值完全一致，`correlationId` 对应测试请求，`providerStatus` 为 `accepted`；Function 日志出现 `Evaluation request completed`，不调用阿里云。评估成功不证明 AccessKey、模板或短信投递可用。
 
+### 恢复原提供商设置
+
+仅将备份中的 `telecomProviderSettings` 和短信 `@odata.type` 组成 PATCH，不要提交整个 GET 响应，也不要修改原有状态或用户范围。若备份值为 `null`，可尝试向本节的短信 URL 提交：
+
+```json
+{
+  "@odata.type": "#microsoft.graph.smsAuthenticationMethodConfiguration",
+  "telecomProviderSettings": null
+}
+```
+
+[更新接口文档](https://learn.microsoft.com/graph/api/smsauthenticationmethodconfiguration-update?view=graph-rest-beta)未明确保证此字段接受 `null` 清除，以实际响应及 GET 核对为准。若拒绝清除，先在完整提供商设置中将 `migrationPercentage` 改为 `0`，暂停外部路由；这不等于删除配置。策略生效可能需要约一小时，确认原短信路径恢复前保留 Function。
+
 ## 8. 实时验证、灰度和回滚
 
 1. 评估通过后，提交完整 `telecomProviderSettings`，将 `isEvaluationModeEnabled` 设为 `false`，保持批准的小比例；PATCH 后 GET 核对。
@@ -285,3 +298,37 @@ URL: https://<function-host>/api/SendOtp
 
 - 超时和失败不自动重试。更换部署包、凭据、证书或身份验证配置后，重做第 7–9 节验证。
 - 交接保存部署摘要、包版本与哈希、策略备份和脱敏验证结果，明确凭据、证书、告警及回滚负责人。
+
+## 9. BYOT 配置与证书维护补充
+
+### 请求加密和管理员权限
+
+BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信息另以 JWE 加密：Entra 使用应用公钥，Function 使用对应私钥。Bearer Token 和 Easy Auth 验证调用方，解密与身份验证是两项独立检查。
+
+| 操作 | 权限或配置 |
+| --- | --- |
+| 部署证书 | 应用管理和 Key Vault 权限；公钥写入 `keyCredentials`，私钥存于 Key Vault |
+| 授权 Microsoft 读取公钥 | 授予其服务主体 Graph `Application.Read.All`，通常需要 Privileged Role Administrator |
+| PATCH 短信路由策略 | Authentication Policy Administrator 和委托权限 `Policy.ReadWrite.AuthenticationMethod`，不是证书上传权限 |
+
+### 证书数量与轮换（重要）
+
+默认维护 **一张 BYOT 加密证书**：应用注册保存公钥，Key Vault 保存证书及私钥，Function 引用私钥 Secret 并记录 `EPP_ENCRYPTION_KEY_ID`。HTTPS 和 Microsoft 令牌签名证书不在轮换范围，其他已有凭据另行检查。
+
+执行 [Setup-Epp.ps1](../setup/Setup-Epp.ps1)，选择 **Replace** 并批准计划，成功后会：
+
+1. 创建新证书，更新 `EPP_DECRYPTION_KEY_PEM` 和 `EPP_ENCRYPTION_KEY_ID`。
+2. 刷新并验证 Function 的 Key Vault 引用，再更新应用注册中的公钥。
+3. 只保留一个获批的加密凭据，不删除非加密凭据及 Key Vault 历史对象。
+
+脚本还会执行部署流程，不是定期或无中断轮换工具。旧公钥可能仍被缓存或用于在途请求，须安排维护窗口、协调共享终结点，并重做评估和受控实时验证。详见[证书维护说明](../setup/docs/README.md#encryption-certificate-selection)。
+
+无版本 Secret 引用可自动获取最新版本，但[缓存可能延迟至 24 小时](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references#understand-rotation)，公钥和 Key ID 仍须同步更新。本项目使用**带版本引用**，由脚本统一更新以确保密钥匹配，不依赖“最新版本”轮换。
+
+### 跨租户托管边界
+
+当前部署脚本将订阅、应用注册和 Easy Auth 的客户租户配置绑定在一起，不支持直接部署在租户 A 后，仅在租户 B 的策略中填写 A 的 URL 和 App ID。改成多租户应用也不会自动完成调用授权和证书配置。
+
+- 推荐在 B 的订阅中部署，并使用 B 的应用注册，符合[官方 BYOT 流程](https://learn.microsoft.com/entra/identity/authentication/bring-your-own-telephony-set-up)。
+- 若 Function 必须托管在 A，需要定制部署并确认支持边界，确保 B 侧用于加密的公钥与 Function 私钥匹配，同时正确验证令牌颁发者、受众和 Microsoft 调用方；当前脚本不提供此流程。
+- 集中短信服务可采用 B 的 BYOT Function 调用 A 的短信后端。实际 BYOT 请求由 Microsoft Entra 服务发起，不是由用户直接调用 Function。
