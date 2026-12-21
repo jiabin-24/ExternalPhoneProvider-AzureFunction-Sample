@@ -239,7 +239,9 @@ public sealed class SendOtp
             OtpLog.CredentialResolutionStarted(
                 _log,
                 provider.Name,
-                provider.AuthenticationMode == "oauth"
+                provider.Name == "aliyun-relay"
+                    ? "managed_identity"
+                    : provider.AuthenticationMode == "oauth"
                     ? "managed_identity_client_assertion"
                     : "key_vault");
             credential = await _credentials.GetCredentialsAsync(provider, config);

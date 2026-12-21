@@ -175,6 +175,33 @@ public class SendOtpTests
             Assert.DoesNotContain(sensitive, logs);
     }
 
+    [Fact]
+    public async Task AliyunRelayForwardsOtpOnlyAfterEvaluationAndPropagatesFailures()
+    {
+        using var rig = new HandlerRig();
+        rig.Env["EPP_PROVIDER_NAME"] = "aliyun-relay";
+        rig.Env["EPP_PROVIDER_AUTH_MODE"] = "oauth";
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://relay.example/send";
+        var context = JsonSerializer.SerializeToElement(new { phoneNumber = "+8613800138000", otp = "001234" });
+
+        AssertAccepted(await rig.Invoke("evaluation", deliveryOverrides: context));
+        Assert.Equal(0, rig.Http.Calls);
+        rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"status\":\"accepted\"}"));
+        AssertAccepted(await rig.Invoke(deliveryOverrides: context));
+        Assert.Equal("Bearer private-assertion", rig.Http.Headers["Authorization"]);
+        using var body = JsonDocument.Parse(rig.Http.Body!);
+        Assert.Equal("+8613800138000", body.RootElement.GetProperty("phoneNumber").GetString());
+        Assert.Equal("001234", body.RootElement.GetProperty("otp").GetString());
+        Assert.False(body.RootElement.TryGetProperty("message", out _));
+        Assert.False(body.RootElement.TryGetProperty("nonce", out _));
+
+        rig.Http.Respond = _ => Task.FromResult(Json(403, "{\"error\":\"forbidden\"}"));
+        AssertFailure(rig, await rig.Invoke(deliveryOverrides: context), 502, "provider_delivery_failed");
+        var logs = string.Join("\n", rig.Log.Messages) + JsonSerializer.Serialize(rig.Log.Records);
+        Assert.DoesNotContain("001234", logs);
+        Assert.DoesNotContain("private-assertion", logs);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(" , ", false)]
@@ -1306,6 +1333,7 @@ public class SendOtpTests
                 new TelesignProvider(createIdentity, createOAuth),
                 new SopranoProvider(createIdentity, createOAuth),
                 new AliyunProvider(Env),
+                new AliyunRelayProvider(clientId => createIdentity(clientId ?? "")),
                 new ApiKeyProvider(Secrets),
             };
             Credentials = new CredentialTokenService();

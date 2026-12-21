@@ -18,6 +18,7 @@ builder.Services.AddSingleton<IEnv, ProcessEnv>();
 builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
 builder.Services.AddSingleton<JweDecryptor>();
 builder.Services.AddSingleton<PhoneProviderBase, AliyunProvider>();
+builder.Services.AddSingleton<PhoneProviderBase, AliyunRelayProvider>();
 
 builder.Services.AddSingleton<CredentialTokenService>();
 builder.Services.AddSingleton<SendOtp>();

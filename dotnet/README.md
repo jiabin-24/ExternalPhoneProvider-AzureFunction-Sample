@@ -3,7 +3,7 @@
 按顺序完成：准备环境 → 本地构建 → 打包 → 部署 Azure → 配置凭据 → 评估 → 实时短信验证。
 命令使用 **PowerShell 7+**。除“本地运行”外，均在仓库根目录执行。
 
-> 当前 [Program.cs](Program.cs) 只注册阿里云适配器。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程、Linux x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
+> 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程、Linux x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
 
 ## 1. 准备环境和权限
 
