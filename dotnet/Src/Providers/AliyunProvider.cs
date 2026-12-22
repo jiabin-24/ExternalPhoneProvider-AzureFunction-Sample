@@ -5,7 +5,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Epp.Otp.Providers;
 
-public sealed class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
+public sealed class Aliyun21VProvider(IEnv env) : AliyunProvider(env)
+{
+    public const string ProviderName = "aliyun-21v";
+    public override string Name => ProviderName;
+}
+
+public class AliyunProvider(IEnv credentialEnv) : PhoneProviderBase
 {
     public override string Name => "aliyun";
     public override string AuthenticationMode => "apiKey";

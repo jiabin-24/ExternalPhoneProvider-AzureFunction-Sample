@@ -7,6 +7,10 @@ that use **OAuth through managed identity federation**.
 Guided setup deploys one regional endpoint with one provider. Choose JavaScript, C#, or Python;
 JavaScript is the default.
 
+For Global Entra BYOT calling an Azure China Function that sends Aliyun SMS directly, use the
+[separate .NET `aliyun-21v` deployment](dotnet/README.md#世纪互联直连独立部署入口). It verifies
+Global JWTs in code instead of Easy Auth and requires an existing Global BYOT registration.
+
 ## Quick start
 
 **[Start onboarding: check out and run the setup script](docs/en-us/GETTING-STARTED.md#2-download-and-run-the-setup-script)**

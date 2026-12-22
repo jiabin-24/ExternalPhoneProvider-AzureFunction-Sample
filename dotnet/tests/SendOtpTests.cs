@@ -7,6 +7,10 @@ using Epp.Otp.Providers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Xunit;
 
 namespace Epp.Otp.Tests;
@@ -173,6 +177,76 @@ public class SendOtpTests
         var logs = string.Join("\n", rig.Log.Messages) + JsonSerializer.Serialize(rig.Log.Records);
         foreach (var sensitive in new[] { "001234", "13800138000", "private-aliyun-id", "private-aliyun-secret" })
             Assert.DoesNotContain(sensitive, logs);
+    }
+
+    [Fact]
+    public async Task ChinaCannotFallBackToAnonymousEvaluationWithoutGlobalConfiguration()
+    {
+        using var rig = new HandlerRig();
+        rig.Env["EPP_PROVIDER_NAME"] = " ALIYUN-21V ";
+        Assert.Throws<InvalidOperationException>(() => new GlobalByotJwt(rig.Env));
+        Assert.Equal(401, (await rig.Invoke("evaluation")).StatusCode);
+        Assert.Empty(rig.Log.Records);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("2")]
+    public async Task ChinaAuthenticatesGlobalByotBeforeEvaluationOrLiveDelivery(string version)
+    {
+        using var rsa = RSA.Create(2048);
+        using var other = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test" };
+        var tenant = Guid.NewGuid().ToString();
+        var audience = (version == "1" ? "api://" : "") + Guid.NewGuid();
+        var issuer = version == "1" ? $"https://sts.windows.net/{tenant}/" : $"https://login.microsoftonline.com/{tenant}/v2.0";
+        using var rig = new HandlerRig(configureJwt: env =>
+        {
+            env["EPP_PROVIDER_NAME"] = "aliyun-21v";
+            env["EPP_GLOBAL_TOKEN_VERSION"] = version;
+            env["EPP_GLOBAL_TENANT_ID"] = tenant;
+            env["EPP_GLOBAL_AUDIENCE"] = audience;
+            var metadata = new OpenIdConnectConfiguration { Issuer = issuer, SigningKeys = { key } };
+            return new GlobalByotJwt(env, new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata));
+        });
+        var caller = version == "1" ? "appid" : "azp";
+        Dictionary<string, string> Headers(string? change = null)
+        {
+            var claims = new Dictionary<string, object>
+            {
+                ["tid"] = tenant, ["ver"] = version + ".0", ["roles"] = new[] { "Epp.Invoke" },
+                [caller] = "25ec60fa-f18d-41a4-b398-50044c90ce13",
+            };
+            if (change is "tid" or "roles" or "scp" or "appid" or "azp") claims[change] = "other";
+            var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = change == "iss" ? "https://other.example" : issuer,
+                Audience = change == "aud" ? audience + "/" : audience,
+                NotBefore = DateTime.UtcNow.AddHours(-2), IssuedAt = DateTime.UtcNow.AddHours(-2),
+                Expires = DateTime.UtcNow.AddMinutes(change == "exp" ? -5 : 5), Claims = claims,
+                SigningCredentials = new SigningCredentials(change == "signature" ? new RsaSecurityKey(other) { KeyId = "test" } : key, SecurityAlgorithms.RsaSha256),
+            });
+            return new() { ["Authorization"] = "Bearer " + token };
+        }
+
+        Assert.Equal(401, (await rig.Invoke("evaluation")).StatusCode);
+        foreach (var change in new[] { "iss", "aud", "exp", "signature" })
+            Assert.Equal(401, (await rig.Invoke(headers: Headers(change))).StatusCode);
+        foreach (var change in new[] { "tid", "roles", "scp", caller })
+            Assert.Equal(403, (await rig.Invoke(headers: Headers(change))).StatusCode);
+        Assert.Equal(403, (await rig.Invoke(tenantId: "other", headers: Headers())).StatusCode);
+        Assert.Empty(rig.Log.Records);
+        AssertAccepted(await rig.Invoke("evaluation", tenantId: tenant, headers: Headers()));
+        Assert.Equal(0, rig.Http.Calls);
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_ID"] = "test-id";
+        rig.Env["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] = "test-secret";
+        rig.Env["ALIYUN_SMS_SIGN_NAME"] = "Test signature";
+        rig.Env["ALIYUN_SMS_TEMPLATE_CODE"] = "SMS_TEST";
+        rig.Env["EPP_PROVIDER_SMS_ENDPOINT"] = "https://dysmsapi.aliyuncs.com/";
+        rig.Http.Respond = _ => Task.FromResult(Json(200, "{\"Code\":\"OK\",\"BizId\":\"test\"}"));
+        var delivery = JsonSerializer.SerializeToElement(new { phoneNumber = "+8613800138000", otp = "001234" });
+        AssertAccepted(await rig.Invoke(headers: Headers(), deliveryOverrides: delivery));
+        Assert.Equal(1, rig.Http.Calls);
     }
 
     [Fact]
@@ -1302,7 +1376,8 @@ public class SendOtpTests
         public CredentialTokenService Credentials { get; }
         public CapturingProvider Infobip { get; }
         public HandlerRig(Func<string, TokenCredential>? createIdentity = null,
-            Func<string, string, Func<CancellationToken, Task<string>>, TokenCredential>? createOAuth = null)
+            Func<string, string, Func<CancellationToken, Task<string>>, TokenCredential>? createOAuth = null,
+            Func<TestEnv, GlobalByotJwt>? configureJwt = null)
         {
             Env = new TestEnv
             {
@@ -1333,11 +1408,12 @@ public class SendOtpTests
                 new TelesignProvider(createIdentity, createOAuth),
                 new SopranoProvider(createIdentity, createOAuth),
                 new AliyunProvider(Env),
+                new Aliyun21VProvider(Env),
                 new AliyunRelayProvider(clientId => createIdentity(clientId ?? "")),
                 new ApiKeyProvider(Secrets),
             };
             Credentials = new CredentialTokenService();
-            _function = new SendOtp(providers, Credentials, Http, new JweDecryptor(Env), Env, Log);
+            _function = new SendOtp(providers, Credentials, Http, new JweDecryptor(Env), Env, Log, configureJwt?.Invoke(Env));
             Function = _function;
         }
         public async Task<ObjectResult> Invoke(object? mode = null, string channel = "sms", string? tenantId = null,

@@ -13,6 +13,10 @@
     The endpoint supports SMS and voice, selected by each request.
     Policy activation remains manual.
     No Azure resources or app registrations are changed until you approve the complete plan.
+.PARAMETER ChinaSettings
+    For -Provider aliyun-21v only. Hashtable of Deploy-AliyunChina.ps1 parameters, excluding
+    ApproveDeployment. This separate .NET path uses an existing Global BYOT registration and
+    creates China resources without running the global Azure CLI or Graph setup flow.
 .PARAMETER ApplicationId
     Existing application client ID. Omit interactively to select, enter, or plan a new application.
     Enter at the application picker or manual client-ID prompt defaults to creating a new application.
@@ -93,11 +97,25 @@ param(
     [switch] $InstallPrerequisites,
     [switch] $ForceAuthentication,
     [switch] $ApproveDeployment,
-    [switch] $PassThru
+    [switch] $PassThru,
+    [hashtable] $ChinaSettings
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Provider -eq 'aliyun-21v') {
+    if (!$ChinaSettings -or !$ApproveDeployment) {
+        throw 'aliyun-21v requires -ChinaSettings and explicit -ApproveDeployment. See dotnet/README.md.'
+    }
+    $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ChinaSettings', 'ApproveDeployment', 'Language') })
+    if ($unsupported.Count -or ($PSBoundParameters.ContainsKey('Language') -and $Language -notin @('csharp', 'dotnet'))) {
+        throw 'aliyun-21v only supports .NET. Pass deployment parameters inside -ChinaSettings, not as global setup options.'
+    }
+    if ($ChinaSettings.ContainsKey('ApproveDeployment')) { throw 'Pass -ApproveDeployment separately.' }
+    & (Join-Path $PSScriptRoot 'Deploy-AliyunChina.ps1') @ChinaSettings -ApproveDeployment
+    return
+}
+if ($PSBoundParameters.ContainsKey('ChinaSettings')) { throw '-ChinaSettings requires -Provider aliyun-21v.' }
 $arguments = @{} + $PSBoundParameters
 $arguments.OutputDirectory = $OutputDirectory
 $arguments.SourceRepository = $SourceRepository

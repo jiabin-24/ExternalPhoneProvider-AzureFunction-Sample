@@ -17,8 +17,15 @@ builder.Services.AddHttpClient(SendOtp.ProviderHttpClientName)
 builder.Services.AddSingleton<IEnv, ProcessEnv>();
 builder.Services.AddSingleton<ISecretResolver, SecretResolver>();
 builder.Services.AddSingleton<JweDecryptor>();
+#if ALIYUN_CHINA
+if (AppConfig.ReadProviderName(new ProcessEnv()) != Aliyun21VProvider.ProviderName)
+    throw new InvalidOperationException("The China package requires EPP_PROVIDER_NAME=aliyun-21v.");
+#else
 builder.Services.AddSingleton<PhoneProviderBase, AliyunProvider>();
 builder.Services.AddSingleton<PhoneProviderBase, AliyunRelayProvider>();
+#endif
+builder.Services.AddSingleton<PhoneProviderBase, Aliyun21VProvider>();
+builder.Services.AddSingleton<GlobalByotJwt>();
 
 builder.Services.AddSingleton<CredentialTokenService>();
 builder.Services.AddSingleton<SendOtp>();

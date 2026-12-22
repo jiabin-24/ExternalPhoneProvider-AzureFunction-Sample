@@ -84,6 +84,14 @@ try {
     Push-Location $directory
     try {
         Reset-TestState
+        Set-Content -LiteralPath (Join-Path $checkout 'Deploy-AliyunChina.ps1') -Value 'param([string] $Location, [switch] $ApproveDeployment) if ($ApproveDeployment) { $Location }'
+        $china = @{ Location = 'chinanorth3' }
+        Assert-Throws { & $launcher -Provider aliyun-21v -ChinaSettings $china } 'ApproveDeployment'
+        Assert-Throws { & $launcher -Provider aliyun -ChinaSettings $china } 'requires -Provider'
+        Assert-Throws { & $launcher -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment -Language python } 'only supports .NET'
+        $region = & $launcher -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment
+        Assert ($region -eq 'chinanorth3' -and $state.Imports -eq 0) 'Isolate China deployment from global setup.'
+
         $result = & $launcher @parameters -Provider local-test -PackagePath '.\provider.zip' -PassThru
         Assert ($result.Marker -ceq 'completed' -and $state.SetupArguments.PassThru) 'Return the helper result.'
         Assert ($state.SetupArguments.PackagePath -ceq '.\provider.zip' -and $state.SetupArguments.Provider -ceq 'local-test') 'Forward the package and provider unchanged.'

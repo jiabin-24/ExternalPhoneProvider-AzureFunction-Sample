@@ -20,10 +20,13 @@ public sealed class SendOtp
     private readonly JweDecryptor _decryptor;
     private readonly IEnv _env;
     private readonly ILogger<SendOtp> _log;
+    private readonly GlobalByotJwt? _jwt;
 
     public SendOtp(IEnumerable<PhoneProviderBase> providers, CredentialTokenService credentials,
-        IHttpClientFactory httpFactory, JweDecryptor decryptor, IEnv env, ILogger<SendOtp> log)
+        IHttpClientFactory httpFactory, JweDecryptor decryptor, IEnv env, ILogger<SendOtp> log,
+        GlobalByotJwt? jwt = null)
     {
+        _jwt = jwt;
         _providers = providers.ToArray();
         _credentials = credentials;
         _httpFactory = httpFactory;
@@ -32,13 +35,20 @@ public sealed class SendOtp
         _log = log;
     }
 
-    // Anonymous at the Functions layer; EasyAuth must remain enabled and require authentication in the cloud.
+    // The China deployment authenticates in-process; other deployments require Easy Auth.
     [Function("SendOtp")]
     public async Task<IActionResult> Run(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "SendOtp")] HttpRequest req,
         [WorkerFromBody] EntraSendOtpPayload payload,
         FunctionContext? functionContext = null)
     {
+        if (AppConfig.ReadProviderName(_env) == Providers.Aliyun21VProvider.ProviderName)
+        {
+            var status = _jwt is null ? 401 : await _jwt.AuthenticateAsync(req, payload?.TenantId);
+            if (status != 200)
+                return new ObjectResult(new { error = status == 401 ? "unauthorized" : "forbidden" }) { StatusCode = status };
+        }
+
         var started = Stopwatch.StartNew();
         var requestId = Guid.NewGuid().ToString("n");
         var msRequestId = OtpLog.SafeIdentifier(

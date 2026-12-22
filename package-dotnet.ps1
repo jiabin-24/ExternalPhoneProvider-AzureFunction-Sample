@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'artifacts/dotnet/released-package.zip')
+    [switch]$China,
+    [string]$OutputPath = (Join-Path $PSScriptRoot $(if ($China) { 'artifacts\dotnet\aliyun-21v.zip' } else { 'artifacts\dotnet\released-package.zip' }))
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,10 +15,13 @@ $stage = Join-Path $temporary 'app'
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     dotnet publish (Join-Path $source 'dotnet.csproj') --configuration Release --runtime linux-x64 `
-        --self-contained false -p:UseAppHost=false --output $stage --nologo
+        --self-contained false -p:UseAppHost=false "-p:AliyunChina=$($China.IsPresent)" --output $stage --nologo
     if ($LASTEXITCODE -ne 0) { throw '.NET publish failed.' }
     foreach ($name in @('host.json', 'dotnet.dll', 'dotnet.runtimeconfig.json', 'worker.config.json', 'extensions.json', '.azurefunctions')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $name))) { throw "Missing .NET publish output: $name." }
+    }
+    if ($China) {
+        Set-Content -LiteralPath (Join-Path $stage 'aliyun-21v.json') -Value '{"provider":"aliyun-21v"}'
     }
     $zip = Join-Path $temporary 'app.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)

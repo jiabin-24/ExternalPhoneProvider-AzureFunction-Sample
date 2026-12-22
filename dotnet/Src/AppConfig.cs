@@ -27,11 +27,13 @@ public sealed class AppConfig
         return nationalNumber is not null && nationalNumbers.Contains(nationalNumber, StringComparer.Ordinal);
     }
 
+    internal static string? ReadProviderName(IEnv env) => env.Get("EPP_PROVIDER_NAME")?.Trim().ToLowerInvariant();
+
     public static AppConfig Read(IEnv env) => new()
     {
         DecryptionKeyPem = env.Get("EPP_DECRYPTION_KEY_PEM"),
         ExpectedKeyId = env.Get("EPP_ENCRYPTION_KEY_ID"),
-        ProviderName = env.Get("EPP_PROVIDER_NAME")?.Trim().ToLowerInvariant(),
+        ProviderName = ReadProviderName(env),
         ProviderSmsEndpoint = env.Get("EPP_PROVIDER_SMS_ENDPOINT"),
         ProviderVoiceEndpoint = env.Get("EPP_PROVIDER_VOICE_ENDPOINT"),
         ProviderAuthMode = env.Get("EPP_PROVIDER_AUTH_MODE")?.Trim(),

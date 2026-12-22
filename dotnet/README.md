@@ -1,6 +1,8 @@
 # C#：构建、部署和验证阿里云短信终结点
 
-按顺序完成：准备环境 → 本地构建 → 打包 → 部署 Azure → 配置凭据 → 评估 → 实时短信验证。
+**世纪互联（21V）**：直接跳到[世纪互联直连](#世纪互联直连独立部署入口)。
+
+**全球版 Azure**：准备环境 → 本地构建 → 打包 → 部署 Azure → 配置凭据 → 评估 → 实时短信验证。
 命令使用 **PowerShell 7+**。除“本地运行”外，均在仓库根目录执行。
 
 > 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程、Linux x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
@@ -81,6 +83,72 @@ try {
 ```
 
 在两个终端分别运行 `azurite --location .\artifacts\azurite`（仓库根目录）和 `func start --port 7071`（`dotnet` 目录）。预期列出 `SendOtp`，地址为 `http://localhost:7071/api/SendOtp`。仅允许本机访问，不要建立公网隧道。
+
+### 世纪互联直连（独立部署入口）
+
+`aliyun-21v` 使用 **Flex Consumption（FC1）**。首次部署和后续更新使用同一条命令。脚本自动打包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。
+
+**重复部署**：登录后重新执行第 3～5 步，沿用原订阅、资源组、区域和 Function App 名称。每次都要重新读取私钥并输入 AccessKey。脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
+
+**1. 准备环境**
+
+- 在仓库根目录打开 PowerShell 7.5+，安装 .NET 11 SDK 和最新版 Azure CLI。
+- 全球版：确认 BYOT 应用已授予 Microsoft Phone Provider `Epp.Invoke`，准备加密证书的 Key ID 和匹配的 RSA 私钥（至少 2048 位、未加密 PEM，保存在仓库外的受保护目录）。
+- 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`，且有创建资源和分配角色的权限。使用新资源组和唯一的 Function App 名称。
+- 更新部署：确认有 Function App 发布和配置权限、原 Key Vault 的机密读写权限。仅支持本脚本创建的完整 FC1 部署；资源缺失或部署标签不匹配时会停止。
+
+**2. 登录世纪互联**
+
+```powershell
+$env:AZURE_CONFIG_DIR = Join-Path $HOME '.azure-epp-china'  # 单独保存 CLI 登录配置
+az cloud set --name AzureChinaCloud
+if ($LASTEXITCODE) { throw '切换云环境失败' }
+az login --tenant '<世纪互联租户 ID>' --output none
+if ($LASTEXITCODE) { throw '登录失败' }
+$subscription = '<世纪互联订阅 ID>'
+az account set --subscription $subscription
+if ($LASTEXITCODE) { throw '选择订阅失败' }
+```
+
+**3. 填写参数**
+
+按全球版应用的令牌版本选择：v2 填 `'2'` 和应用客户端 ID；v1 填 `'1'` 和完整的 Application ID URI（保留末尾斜杠）。阿里云短信服务选 `sms`，号码认证服务选 `verification`。按提示输入 RAM AccessKey，不使用临时 STS 凭据。
+
+```powershell
+$china = @{
+    SubscriptionId = $subscription
+    ResourceGroupName = 'rg-epp-21v-demo'
+    Location = 'chinaeast2'  # 仅为示例；区域不支持 FC1 或 .NET 11 隔离进程时，脚本会在创建资源前停止
+    FunctionAppName = '<唯一的 Function App 名称>'
+    GlobalTenantId = '<全球版租户 ID>'
+    GlobalTokenVersion = '2'
+    GlobalAudience = '<全球版应用客户端 ID>'
+    EncryptionKeyId = '<全球版加密证书 Key ID>'
+    DecryptionKeyPem = ConvertTo-SecureString (Get-Content -Raw -LiteralPath 'D:\protected\byot-private.pem') -AsPlainText -Force
+    AliyunAccessKeyId = Read-Host 'Aliyun RAM AccessKey ID' -AsSecureString
+    AliyunAccessKeySecret = Read-Host 'Aliyun RAM AccessKey Secret' -AsSecureString
+    SmsProduct = 'sms'
+    SmsSignName = '<短信签名>'
+    SmsTemplateCode = '<模板编号>'
+}
+```
+
+**4. 执行部署**
+
+```powershell
+try {
+    .\setup\Setup-Epp.ps1 -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment
+} finally {
+    $china.DecryptionKeyPem.Dispose()
+    $china.AliyunAccessKeyId.Dispose()
+    $china.AliyunAccessKeySecret.Dispose()
+}
+```
+
+**5. 验证并切换**
+
+- 确认脚本对 `/api/SendOtp` 的匿名 POST 测试返回 `401`。在全球版 BYOT 测试策略中填写脚本输出的 HTTPS 地址，完成评估和受控短信测试后再切换生产策略。保留旧端点以便回退。
+- 检查并移除不再需要的部署者权限。若部署中断，检查公网访问并按需停用 Function；已创建的资源不会自动删除，仍可能产生费用。
 
 ## 3. 生成部署 ZIP
 
@@ -327,7 +395,7 @@ BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信�
 
 ### 跨租户托管边界
 
-当前部署脚本将订阅、应用注册和 Easy Auth 的客户租户配置绑定在一起，不支持直接部署在租户 A 后，仅在租户 B 的策略中填写 A 的 URL 和 App ID。改成多租户应用也不会自动完成调用授权和证书配置。
+默认全球版部署流程将订阅、应用注册和 Easy Auth 的客户租户配置绑定在一起，不支持直接部署在租户 A 后，仅在租户 B 的策略中填写 A 的 URL 和 App ID。改成多租户应用也不会自动完成调用授权和证书配置。`aliyun-21v` 是独立的跨云部署路径，不使用默认流程。
 
 - 推荐在 B 的订阅中部署，并使用 B 的应用注册，符合[官方 BYOT 流程](https://learn.microsoft.com/entra/identity/authentication/bring-your-own-telephony-set-up)。
 - 若 Function 必须托管在 A，需要定制部署并确认支持边界，确保 B 侧用于加密的公钥与 Function 私钥匹配，同时正确验证令牌颁发者、受众和 Microsoft 调用方；当前脚本不提供此流程。
