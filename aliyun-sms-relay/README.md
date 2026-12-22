@@ -49,7 +49,7 @@ RAM 身份仅授予所选产品需要的 `dysms:SendSms` 或 `dypns:SendSmsVerif
 | `EPP_PROVIDER_SMS_ENDPOINT` | `https://<python-web-function-host>/send`，不要使用查询参数或用户信息 |
 | `EPP_PROVIDER_SCOPE` | `api://<python-api-client-id>/.default` |
 | `EPP_OUTBOUND_MI_CLIENT_ID` | 用户分配标识的客户端 ID；使用系统分配标识时不设置 |
-| `EPP_PROVIDER_TIMEOUT_MS` | 可选；现有默认 `1500`、上限 `2500` 毫秒 |
+| `EPP_PROVIDER_TIMEOUT_MS` | 可选；现有默认 `1500`、上限 `2500` 毫秒（初步测试跨云调用花了 `1821` 毫秒，超过默认的 `1500`。但微软、阿里的短信也是几乎同时收到的） |
 
 确认 Python 所配置的调用方 ID 和实际使用的托管标识一致。确认新链路通过测试后，从 Azure Function 移除不再需要的阿里云 AccessKey 配置及引用；保留回滚所需配置时须遵守密钥管理政策。这些 AccessKey 只需要出现在阿里云侧。Azure 不向 Python 转发 Entra 入站令牌、nonce 或短信正文。
 
