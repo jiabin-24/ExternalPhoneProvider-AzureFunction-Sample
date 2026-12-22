@@ -86,18 +86,38 @@ try {
 
 ### 世纪互联直连（独立部署入口）
 
-`aliyun-21v` 使用 **Flex Consumption（FC1）**。首次部署和后续更新使用同一条命令。脚本自动打包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。
+`aliyun-21v` 使用 **Flex Consumption（FC1）**。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动打包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。
 
-**重复部署**：登录后重新执行第 3～5 步，沿用原订阅、资源组、区域和 Function App 名称。每次都要重新读取私钥并输入 AccessKey。脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
+**重复部署**：按第 2～6 步重新执行，保留本机全球版配置文件，沿用原订阅、资源组、区域和 Function App 名称。全球版阶段复用已有应用、证书、角色和授权；私钥自动读取，只需重新输入 AccessKey。部署脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
 
 **1. 准备环境**
 
 - 在仓库根目录打开 PowerShell 7.5+，安装 .NET 11 SDK 和最新版 Azure CLI。
-- 全球版：确认 BYOT 应用已授予 Microsoft Phone Provider `Epp.Invoke`，准备加密证书的 Key ID 和匹配的 RSA 私钥（至少 2048 位、未加密 PEM，保存在仓库外的受保护目录）。
+- 全球版：身份配置账号需有创建和管理应用、应用角色授权权限，通常需要激活 Privileged Role Administrator；订阅 Owner 不等于 Entra 管理员。应用、加密证书和私钥由脚本自动创建，无需手动准备。
+- 两阶段在同一台 Windows 电脑、同一 Windows 用户下执行。私钥使用 Windows DPAPI 加密保存在仓库外的 `$HOME\.azure-epp\aliyun-21v-global.json`，不会写入日志或明文 PEM 文件。保留此文件以便重试和更新，不要提交到 Git；切换 Azure 登录不会改变其解密权限。
 - 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`，且有创建资源和分配角色的权限。使用新资源组和唯一的 Function App 名称。
 - 更新部署：确认有 Function App 发布和配置权限、原 Key Vault 的机密读写权限。仅支持本脚本创建的完整 FC1 部署；资源缺失或部署标签不匹配时会停止。
 
-**2. 登录世纪互联**
+**2. 登录全球版 Azure 并执行身份配置**
+
+在同一个 PowerShell 终端依次执行本节命令。首次运行自动创建专用单租户应用和 12 个月 RSA-2048 加密证书、注册公钥，并配置 `Epp.Invoke` 和 Microsoft Phone Provider 的 Graph `Application.Read.All`，最后读取验证。后者允许读取租户内所有应用的配置，请评估并批准。本阶段不部署全球版 Azure 资源或激活短信路由策略。
+
+```powershell
+$globalTenant = '<全球版租户 ID>'
+$env:AZURE_CONFIG_DIR = Join-Path $HOME '.azure-epp-global'
+az cloud set --name AzureCloud
+if ($LASTEXITCODE) { throw '切换全球版云环境失败' }
+az login --tenant $globalTenant --allow-no-subscriptions --output none
+if ($LASTEXITCODE) { throw '全球版登录失败' }
+.\setup\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal `
+    -TenantId $globalTenant -ApproveDeployment
+```
+
+只有身份配置验证成功后，才继续切换世纪互联。后续运行自动复用配置文件中记录的应用和证书；失败时保留配置文件，修复权限后重跑。若已有同名角色不兼容或注册的加密证书与本机记录不符，脚本会停止，不会覆盖或删除它们。证书到期前 30 天内会停止并要求处理，不会自动轮换生产密钥。
+
+如需使用尚未配置加密证书的已有专用单租户应用，可加 `-ApplicationId '<客户端 ID>'`；已有加密证书但没有对应本机配置文件时，脚本不会猜测或替换私钥。多套部署使用不同的 `-GlobalConfigurationPath`，两个阶段传入同一路径。
+
+**3. 切换世纪互联、登录并选择订阅**
 
 ```powershell
 $env:AZURE_CONFIG_DIR = Join-Path $HOME '.azure-epp-china'  # 单独保存 CLI 登录配置
@@ -110,21 +130,16 @@ az account set --subscription $subscription
 if ($LASTEXITCODE) { throw '选择订阅失败' }
 ```
 
-**3. 填写参数**
+**4. 填写参数**
 
-按全球版应用的令牌版本选择：v2 填 `'2'` 和应用客户端 ID；v1 填 `'1'` 和完整的 Application ID URI（保留末尾斜杠）。阿里云短信服务选 `sms`，号码认证服务选 `verification`。按提示输入 RAM AccessKey，不使用临时 STS 凭据。
+全球版租户、应用受众、令牌版本、证书 Key ID 和私钥由脚本从已验证的本机配置自动读取，不需填写。阿里云短信服务选 `sms`，号码认证服务选 `verification`。按提示输入 RAM AccessKey，不使用临时 STS 凭据。
 
 ```powershell
 $china = @{
     SubscriptionId = $subscription
-    ResourceGroupName = 'rg-epp-21v-demo'
+    ResourceGroupName = 'rg-entra-sms'
     Location = 'chinaeast2'  # 仅为示例；区域不支持 FC1 或 .NET 11 隔离进程时，脚本会在创建资源前停止
-    FunctionAppName = '<唯一的 Function App 名称>'
-    GlobalTenantId = '<全球版租户 ID>'
-    GlobalTokenVersion = '2'
-    GlobalAudience = '<全球版应用客户端 ID>'
-    EncryptionKeyId = '<全球版加密证书 Key ID>'
-    DecryptionKeyPem = ConvertTo-SecureString (Get-Content -Raw -LiteralPath 'D:\protected\byot-private.pem') -AsPlainText -Force
+    FunctionAppName = '<唯一的 Function App 名称>' # exp: entra-sms-app
     AliyunAccessKeyId = Read-Host 'Aliyun RAM AccessKey ID' -AsSecureString
     AliyunAccessKeySecret = Read-Host 'Aliyun RAM AccessKey Secret' -AsSecureString
     SmsProduct = 'sms'
@@ -133,19 +148,18 @@ $china = @{
 }
 ```
 
-**4. 执行部署**
+**5. 执行世纪互联部署**
 
 ```powershell
 try {
     .\setup\Setup-Epp.ps1 -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment
 } finally {
-    $china.DecryptionKeyPem.Dispose()
     $china.AliyunAccessKeyId.Dispose()
     $china.AliyunAccessKeySecret.Dispose()
 }
 ```
 
-**5. 验证并切换**
+**6. 验证并切换**
 
 - 确认脚本对 `/api/SendOtp` 的匿名 POST 测试返回 `401`。在全球版 BYOT 测试策略中填写脚本输出的 HTTPS 地址，完成评估和受控短信测试后再切换生产策略。保留旧端点以便回退。
 - 检查并移除不再需要的部署者权限。若部署中断，检查公网访问并按需停用 Function；已创建的资源不会自动删除，仍可能产生费用。

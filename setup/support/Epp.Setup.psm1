@@ -2379,6 +2379,219 @@ function Assert-EppApplicationEncryption {
     }
 }
 
+function Assert-EppIncomingAccess {
+    param([hashtable] $Inputs, $Application)
+
+    $invokeRoles = @($Application.AppRoles | Where-Object {
+        $_.Id -eq $script:EppInvokeAppRoleId -and $_.Value -eq $script:EppInvokeAppRoleValue -and
+        $_.IsEnabled -and $_.AllowedMemberTypes -contains 'Application'
+    })
+    if ($invokeRoles.Count -ne 1) { throw 'Endpoint application readback is missing its required Epp.Invoke role.' }
+    $endpointPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $Inputs.ApplicationId -Description 'endpoint'
+    $callerPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $script:MicrosoftPhoneProviderAppId -Description 'Microsoft phone-provider'
+    $graphPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $script:MicrosoftGraphAppId -Description 'Microsoft Graph'
+    if (-not $endpointPrincipal -or -not $endpointPrincipal.AppRoleAssignmentRequired -or
+        -not $callerPrincipal -or $callerPrincipal.AccountEnabled -eq $false -or -not $graphPrincipal) {
+        throw 'Service-principal readback is incomplete or the endpoint does not require app-role assignment.'
+    }
+    $assignments = @(Get-EppAppRoleAssignments -Inputs $Inputs -PrincipalId $callerPrincipal.Id)
+    $endpointAssignments = @($assignments | Where-Object {
+        $_.ResourceId -eq $endpointPrincipal.Id -and $_.AppRoleId -eq $script:EppInvokeAppRoleId
+    })
+    $graphAssignments = @($assignments | Where-Object {
+        $_.ResourceId -eq $graphPrincipal.Id -and $_.AppRoleId -eq $script:MicrosoftGraphApplicationReadAllRoleId
+    })
+    if ($endpointAssignments.Count -ne 1 -or $graphAssignments.Count -ne 1) {
+        throw 'Microsoft phone-provider readback is missing Epp.Invoke or Microsoft Graph Application.Read.All.'
+    }
+    return [pscustomobject]@{
+        EndpointPrincipalId = [string]$endpointPrincipal.Id
+        CallerPrincipalId = [string]$callerPrincipal.Id
+        GraphPrincipalId = [string]$graphPrincipal.Id
+    }
+}
+
+function Save-EppChinaGlobalState {
+    param([string] $Path, [hashtable] $State)
+
+    $directory = Split-Path -Parent ([IO.Path]::GetFullPath($Path))
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    $temporary = Join-Path $directory "epp-state-$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $State | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
+        Move-Item -LiteralPath $temporary -Destination $Path -Force
+    } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
+}
+
+function Read-EppChinaGlobalState {
+    param([string] $Path, [switch] $AllowPending)
+
+    if (-not $IsWindows) { throw 'Automatic China key handoff requires Windows DPAPI and the same Windows user for both phases.' }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Global configuration is missing. Run -ConfigureGlobal in AzureCloud first.' }
+    $state = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
+    if ($state -isnot [hashtable] -or $state.schemaVersion -ne 1 -or $state.status -notin @('pending', 'ready') -or
+        (-not $AllowPending -and $state.status -ne 'ready')) {
+        throw 'Global configuration is invalid or unverified. Rerun -ConfigureGlobal before China deployment.'
+    }
+    foreach ($field in @('tenantId', 'applicationId', 'keyId')) { $state[$field] = ConvertTo-EppGuid ([string]$state[$field]) }
+    if ($state.tokenVersion -notin @('1', '2') -or -not $state.identifierUri -or -not $state.certificate -or -not $state.privateKey) {
+        throw 'Global configuration has incomplete certificate or audience metadata.'
+    }
+    Assert-EppChinaKeyMaterial -State $state
+    return $state
+}
+
+function Assert-EppChinaKeyMaterial {
+    param([hashtable] $State)
+
+    $secret = $null; $certificate = $null; $private = $null; $public = $null
+    try {
+        $secret = ConvertTo-SecureString -String $State.privateKey -ErrorAction Stop
+        $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($State.certificate))
+        $private = [Security.Cryptography.RSA]::Create()
+        $private.ImportFromPem((ConvertFrom-SecureString $secret -AsPlainText))
+        $public = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
+        if (-not $public -or $private.KeySize -lt 2048 -or -not $private.ExportParameters($true).D -or
+            $certificate.NotBefore.ToUniversalTime() -gt [datetime]::UtcNow -or
+            $certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow.AddDays(30) -or
+            [Convert]::ToBase64String($private.ExportSubjectPublicKeyInfo()) -cne [Convert]::ToBase64String($public.ExportSubjectPublicKeyInfo())) {
+            throw 'Global certificate is expired, near expiry, or does not match its RSA private key.'
+        }
+    } finally {
+        foreach ($item in @($secret, $certificate, $private, $public)) { if ($item) { $item.Dispose() } }
+    }
+}
+
+function Read-EppChinaGlobalConfiguration {
+    param([Parameter(Mandatory)][string] $Path)
+
+    $state = Read-EppChinaGlobalState -Path $Path
+    return @{
+        GlobalTenantId = $state.tenantId
+        GlobalTokenVersion = $state.tokenVersion
+        GlobalAudience = if ($state.tokenVersion -eq '2') { $state.applicationId } else { $state.identifierUri }
+        EncryptionKeyId = $state.keyId
+        DecryptionKeyPem = ConvertTo-SecureString -String $state.privateKey -ErrorAction Stop
+    }
+}
+
+function Invoke-EppChinaGlobalSetup {
+    param(
+        [Parameter(Mandatory)][string] $TenantId, [string] $ApplicationId,
+        [Parameter(Mandatory)][string] $ConfigurationPath
+    )
+
+    $inputs = @{
+        TenantId = ConvertTo-EppGuid $TenantId
+        ProviderAuthentication = 'apiKey'
+    }
+    Assert-EppCliDirectoryContext -Inputs $inputs
+    if (-not $IsWindows) { throw 'Automatic China key handoff requires Windows DPAPI and the same Windows user for both phases.' }
+    $ConfigurationPath = [IO.Path]::GetFullPath($ConfigurationPath)
+    $state = if (Test-Path -LiteralPath $ConfigurationPath) { Read-EppChinaGlobalState -Path $ConfigurationPath -AllowPending }
+    if ($state) {
+        if ($state.tenantId -ne $inputs.TenantId -or ($ApplicationId -and $state.applicationId -ne (ConvertTo-EppGuid $ApplicationId))) {
+            throw 'The saved global configuration belongs to a different tenant or application. Use a separate -GlobalConfigurationPath.'
+        }
+        $ApplicationId = $state.applicationId
+    }
+    if ($ApplicationId) { $inputs.ApplicationId = ConvertTo-EppGuid $ApplicationId }
+    $account = Invoke-EppAz account show --output json | ConvertFrom-Json -AsHashtable
+    $inputs.SubscriptionId = ConvertTo-EppGuid ([string]$account.id)
+    $application = if ($ApplicationId) { Get-EppApplication -Inputs $inputs -ClientId $inputs.ApplicationId }
+    if ($application) {
+        Assert-EppApiKeyApplicationAudience -Inputs $inputs -Application $application
+        if ($application.TokenEncryptionKeyId) { throw 'The endpoint application has unsupported token encryption enabled.' }
+        if ($application.Api.RequestedAccessTokenVersion -and $application.Api.RequestedAccessTokenVersion -notin @(1, 2)) {
+            throw 'The endpoint application has an unsupported access-token version.'
+        }
+        if (-not $state -and @($application.KeyCredentials | Where-Object Usage -eq 'Encrypt').Count) {
+            throw 'This application already has encryption credentials but no saved private key. Use its original configuration file or omit -ApplicationId to create a dedicated application; existing certificates will not be replaced.'
+        }
+    }
+    if (-not $state) {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $ConfigurationPath) -Force | Out-Null
+        $rsa = [Security.Cryptography.RSA]::Create(2048)
+        $certificate = $null; $secret = $null
+        try {
+            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+                $script:EppCertificateSubject, $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256,
+                [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+                [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyEncipherment -bor
+                [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DataEncipherment, $true))
+            $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddMonths(12))
+            $secret = ConvertTo-SecureString $rsa.ExportPkcs8PrivateKeyPem() -AsPlainText -Force
+            $protectedKey = ConvertFrom-SecureString $secret -ErrorAction Stop
+            if (-not $application) {
+                $application = New-EppApplication -Inputs $inputs -DisplayName 'EPP Aliyun China'
+                $inputs.ApplicationId = $application.AppId
+                Write-Host "Created dedicated global application: $($application.AppId)"
+                $inputs.NewApplicationDisplayName = $application.DisplayName
+            }
+            $version = if ($application.Api.RequestedAccessTokenVersion -eq 2 -or $inputs['NewApplicationDisplayName']) { '2' } else { '1' }
+            $uris = @($application.IdentifierUris | Where-Object { $_ })
+            if ($version -eq '1' -and $uris.Count -gt 1) { throw 'An existing v1 application has ambiguous identifier URIs. Omit -ApplicationId to create a dedicated v2 application.' }
+            $state = @{
+                schemaVersion = 1; status = 'pending'; tenantId = $inputs.TenantId; applicationId = $inputs.ApplicationId
+                tokenVersion = $version; identifierUri = if ($version -eq '1' -and $uris.Count) { $uris[0] } else { "api://$($inputs.ApplicationId)" }
+                keyId = [guid]::NewGuid().ToString(); certificate = [Convert]::ToBase64String($certificate.RawData)
+                privateKey = $protectedKey
+            }
+            Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
+        } finally {
+            foreach ($item in @($rsa, $certificate, $secret)) { if ($item) { $item.Dispose() } }
+        }
+    }
+    $configureTokenVersion = $state.tokenVersion -eq '2' -and $application.Api.RequestedAccessTokenVersion -ne 2
+    $version = if ($application.Api.RequestedAccessTokenVersion -eq 2) { '2' } else { '1' }
+    if ($version -ne $state.tokenVersion -and (-not $configureTokenVersion -or $state.status -ne 'pending')) {
+        throw 'The global application token version changed. Inspect the saved configuration before deploying.'
+    }
+    Assert-EppApiKeyApplicationAudience -Inputs $inputs -Application $application
+    if ($application.TokenEncryptionKeyId) { throw 'The endpoint application has unsupported token encryption enabled.' }
+    $encryptionKeys = @($application.KeyCredentials | Where-Object Usage -eq 'Encrypt')
+    if ($encryptionKeys.Count -and ($encryptionKeys.Count -ne 1 -or $encryptionKeys[0].KeyId -ne $state.keyId -or
+        -not $encryptionKeys[0].Key -or [Convert]::ToBase64String([byte[]]$encryptionKeys[0].Key) -cne $state.certificate)) {
+        throw 'The registered encryption certificate differs from the saved configuration. No certificates will be removed.'
+    }
+    $plan = @{
+        Snapshot = Get-EppKeyCredentialSnapshot $application.KeyCredentials
+        NonEncryptionSnapshot = Get-EppKeyCredentialSnapshot @($application.KeyCredentials | Where-Object Usage -ne 'Encrypt')
+        Action = if ($encryptionKeys.Count) { 'Reuse' } else { 'Create' }
+        KeyId = $state.keyId; RemoveKeyIds = @()
+    }
+    $context = [pscustomobject]@{
+        Application = $application; CertificatePlan = $plan
+        ProviderRestrictionState = Get-EppProviderRestrictionState -Restriction $null
+    }
+    Write-Host 'Configuring global BYOT application, certificate and incoming permissions; no Azure resources will be deployed.'
+    Write-Warning 'Granting Microsoft Phone Provider Application.Read.All allows app-only reading of all applications in this tenant. An active Privileged Role Administrator role is normally required.'
+    $state.status = 'pending'
+    Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
+    $null = Initialize-EppGraphAccess -Inputs $inputs -Context $context
+    if ($configureTokenVersion) {
+        Invoke-EppGraphRequest -Inputs $inputs -Method PATCH -Path "/v1.0/applications/$($application.Id)" -Body @{ api = @{ requestedAccessTokenVersion = 2 } } | Out-Null
+    }
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($state.certificate))
+    try {
+        if ($plan.Action -eq 'Create' -or $application.IdentifierUris -notcontains $state.identifierUri) {
+            Set-EppApplicationEndpoint -Inputs $inputs -Context $context -Outputs @{ identifierUri = @{ value = $state.identifierUri } } `
+                -Certificate $certificate -KeyId $state.keyId -ConfigureFederation $false
+        }
+        $trust = Assert-EppGraphAccess -Inputs $inputs -Certificate $certificate -KeyId $state.keyId `
+            -IdentifierUri $state.identifierUri -CertificatePlan $plan
+        $readback = Get-EppApplication -Inputs $inputs -ClientId $inputs.ApplicationId
+        $version = if ($readback.Api.RequestedAccessTokenVersion -eq 2) { '2' } else { '1' }
+        if ($version -ne $state.tokenVersion) { throw 'Application readback did not verify the configured access-token version.' }
+    } finally { $certificate.Dispose() }
+    $state.status = 'ready'
+    Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
+    Write-Host 'Global BYOT incoming permissions verified. Switch to AzureChinaCloud for deployment.'
+    Write-Host "Global application: $($inputs.ApplicationId); protected configuration: $ConfigurationPath"
+    return [pscustomobject]@{ ApplicationId = $inputs.ApplicationId; ConfigurationPath = $ConfigurationPath; Trust = $trust }
+}
+
 function Assert-EppGraphAccess {
     param(
         [hashtable] $Inputs, $Certificate, [string] $KeyId, [string] $IdentifierUri,
@@ -2403,28 +2616,7 @@ function Assert-EppGraphAccess {
         throw 'Endpoint application readback does not restrict the multi-tenant app to the selected provider tenant.'
     }
 
-    $endpointPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $Inputs.ApplicationId -Description 'endpoint'
-    $callerPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $script:MicrosoftPhoneProviderAppId -Description 'Microsoft phone-provider'
-    $graphPrincipal = Get-EppServicePrincipal -Inputs $Inputs -AppId $script:MicrosoftGraphAppId -Description 'Microsoft Graph'
-    if (-not $endpointPrincipal -or -not $endpointPrincipal.AppRoleAssignmentRequired -or
-        -not $callerPrincipal -or $callerPrincipal.AccountEnabled -eq $false -or -not $graphPrincipal) {
-        throw 'Service-principal readback is incomplete or the endpoint does not require app-role assignment.'
-    }
-    $assignments = @(Get-EppAppRoleAssignments -Inputs $Inputs -PrincipalId $callerPrincipal.Id)
-    $endpointAssignments = @($assignments | Where-Object {
-        $_.ResourceId -eq $endpointPrincipal.Id -and $_.AppRoleId -eq $script:EppInvokeAppRoleId
-    })
-    $graphAssignments = @($assignments | Where-Object {
-        $_.ResourceId -eq $graphPrincipal.Id -and $_.AppRoleId -eq $script:MicrosoftGraphApplicationReadAllRoleId
-    })
-    if ($endpointAssignments.Count -ne 1 -or $graphAssignments.Count -ne 1) {
-        throw 'Microsoft phone-provider readback is missing Epp.Invoke or Microsoft Graph Application.Read.All.'
-    }
-    return [pscustomobject]@{
-        EndpointPrincipalId = [string]$endpointPrincipal.Id
-        CallerPrincipalId = [string]$callerPrincipal.Id
-        GraphPrincipalId = [string]$graphPrincipal.Id
-    }
+    return Assert-EppIncomingAccess -Inputs $Inputs -Application $application
 }
 
 function Initialize-EppCertificateAccess {
@@ -3243,4 +3435,4 @@ function Invoke-EppSetup {
     }
 }
 
-Export-ModuleMember -Function Invoke-EppSetup
+Export-ModuleMember -Function Invoke-EppSetup, Invoke-EppChinaGlobalSetup, Read-EppChinaGlobalConfiguration

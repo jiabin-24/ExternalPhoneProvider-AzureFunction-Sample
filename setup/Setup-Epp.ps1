@@ -13,16 +13,24 @@
     The endpoint supports SMS and voice, selected by each request.
     Policy activation remains manual.
     No Azure resources or app registrations are changed until you approve the complete plan.
+    For aliyun-21v, first sign in to AzureCloud and run -ConfigureGlobal with explicit approval.
+    Then sign in to AzureChinaCloud and run with -ChinaSettings to deploy the Function.
 .PARAMETER ChinaSettings
     For -Provider aliyun-21v only. Hashtable of Deploy-AliyunChina.ps1 parameters, excluding
-    ApproveDeployment. This separate .NET path uses an existing Global BYOT registration and
-    creates China resources without running the global Azure CLI or Graph setup flow.
+    ApproveDeployment. Global trust and private key are loaded from GlobalConfigurationPath
+    unless all five legacy global trust settings are supplied explicitly.
+.PARAMETER ConfigureGlobal
+    For -Provider aliyun-21v only. Create or reuse a dedicated global application, encryption
+    certificate and incoming Microsoft permissions. Sign in to AzureCloud first.
+.PARAMETER GlobalConfigurationPath
+    For aliyun-21v only. Local state shared by both phases. Its private key is protected with
+    Windows DPAPI; use the same Windows user and machine. Never delete it before migration.
 .PARAMETER ApplicationId
     Existing application client ID. Omit interactively to select, enter, or plan a new application.
     Enter at the application picker or manual client-ID prompt defaults to creating a new application.
     Press Enter at the new application name prompt to use EPP Application.
     New applications use an alphabetized provider list and are created only after deployment approval.
-    Required for unattended setup.
+    Required for unattended setup except -ConfigureGlobal, which creates an application by default.
 .PARAMETER SourceRepository
     GitHub owner/repository used for package release lookup when PackagePath is omitted.
     Does not affect local setup files.
@@ -69,6 +77,8 @@
     .\Setup-Epp.ps1
 .EXAMPLE
     .\Setup-Epp.ps1 -TenantId '<tenant-id>' -SubscriptionId '<subscription-id>' -ApplicationId '<client-id>'
+.EXAMPLE
+    .\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal -TenantId '<global-tenant-id>' -ApproveDeployment
 #>
 [CmdletBinding()]
 param(
@@ -98,23 +108,61 @@ param(
     [switch] $ForceAuthentication,
     [switch] $ApproveDeployment,
     [switch] $PassThru,
-    [hashtable] $ChinaSettings
+    [hashtable] $ChinaSettings,
+    [switch] $ConfigureGlobal,
+    [string] $GlobalConfigurationPath = (Join-Path $HOME '.azure-epp\aliyun-21v-global.json')
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Provider -eq 'aliyun-21v') {
+    if ($ConfigureGlobal) {
+        $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ConfigureGlobal', 'TenantId', 'ApplicationId', 'ApproveDeployment', 'PassThru', 'GlobalConfigurationPath') })
+        if ($unsupported.Count -or !$TenantId -or !$ApproveDeployment) {
+            throw 'Global configuration requires -TenantId and -ApproveDeployment; China deployment parameters are not supported.'
+        }
+        $globalModule = Import-Module (Join-Path $PSScriptRoot 'support\Epp.Setup.psm1') -PassThru -Force
+        try {
+            $result = Invoke-EppChinaGlobalSetup -TenantId $TenantId -ApplicationId $ApplicationId -ConfigurationPath $GlobalConfigurationPath
+            if ($PassThru) { $result }
+        } finally { Remove-Module -ModuleInfo $globalModule }
+        return
+    }
     if (!$ChinaSettings -or !$ApproveDeployment) {
         throw 'aliyun-21v requires -ChinaSettings and explicit -ApproveDeployment. See dotnet/README.md.'
     }
-    $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ChinaSettings', 'ApproveDeployment', 'Language') })
+    $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ChinaSettings', 'ApproveDeployment', 'Language', 'GlobalConfigurationPath') })
     if ($unsupported.Count -or ($PSBoundParameters.ContainsKey('Language') -and $Language -notin @('csharp', 'dotnet'))) {
         throw 'aliyun-21v only supports .NET. Pass deployment parameters inside -ChinaSettings, not as global setup options.'
     }
     if ($ChinaSettings.ContainsKey('ApproveDeployment')) { throw 'Pass -ApproveDeployment separately.' }
-    & (Join-Path $PSScriptRoot 'Deploy-AliyunChina.ps1') @ChinaSettings -ApproveDeployment
+    $settings = @{} + $ChinaSettings
+    $trustFields = @('GlobalTenantId', 'GlobalTokenVersion', 'GlobalAudience', 'EncryptionKeyId', 'DecryptionKeyPem')
+    $providedFields = @($trustFields | Where-Object { $settings.ContainsKey($_) })
+    if ($providedFields.Count -and $providedFields.Count -ne $trustFields.Count) {
+        throw 'Supply all legacy global trust fields together, or omit all of them to use the automatic global configuration.'
+    }
+    if ($providedFields.Count -and $PSBoundParameters.ContainsKey('GlobalConfigurationPath')) {
+        throw 'Do not combine -GlobalConfigurationPath with legacy global trust fields.'
+    }
+    $configurationModule = $null
+    $key = $null
+    try {
+        if (-not $providedFields.Count) {
+            $configurationModule = Import-Module (Join-Path $PSScriptRoot 'support\Epp.Setup.psm1') -PassThru -Force
+            $globalSettings = Read-EppChinaGlobalConfiguration -Path $GlobalConfigurationPath
+            $key = $globalSettings.DecryptionKeyPem
+            foreach ($field in $trustFields) { $settings[$field] = $globalSettings[$field] }
+        }
+        & (Join-Path $PSScriptRoot 'Deploy-AliyunChina.ps1') @settings -ApproveDeployment
+    } finally {
+        if ($key) { $key.Dispose() }
+        if ($configurationModule) { Remove-Module -ModuleInfo $configurationModule }
+    }
     return
 }
+if ($ConfigureGlobal) { throw '-ConfigureGlobal requires -Provider aliyun-21v.' }
+if ($PSBoundParameters.ContainsKey('GlobalConfigurationPath')) { throw '-GlobalConfigurationPath requires -Provider aliyun-21v.' }
 if ($PSBoundParameters.ContainsKey('ChinaSettings')) { throw '-ChinaSettings requires -Provider aliyun-21v.' }
 $arguments = @{} + $PSBoundParameters
 $arguments.OutputDirectory = $OutputDirectory

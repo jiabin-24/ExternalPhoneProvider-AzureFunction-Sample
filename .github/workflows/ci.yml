@@ -29,6 +29,10 @@ jobs:
       - name: Test application provider configuration without Azure access
         shell: pwsh
         run: ./setup/tests/ProviderConfiguration.Tests.ps1
+      - name: Test global China initialization and DPAPI key handoff without Azure access
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./setup/tests/ChinaGlobal.Tests.ps1
       - name: Test provider setup without Azure access
         shell: pwsh
         run: ./setup/tests/Providers.Tests.ps1
