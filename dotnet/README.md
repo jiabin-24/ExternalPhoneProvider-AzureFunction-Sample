@@ -1,11 +1,11 @@
 # C#：构建、部署和验证阿里云短信终结点
 
-**世纪互联（21V）**：直接跳到[世纪互联直连](#世纪互联直连独立部署入口)。
+**世纪互联（21V）**：直接跳到 [世纪互联直连](#世纪互联直连独立部署入口)。
 
 **全球版 Azure**：准备环境 → 本地构建 → 打包 → 部署 Azure → 配置凭据 → 评估 → 实时短信验证。
 命令使用 **PowerShell 7+**。除“本地运行”外，均在仓库根目录执行。
 
-> 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程；全球版使用 Linux x64，世纪互联使用 Windows x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
+> 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程；全球版使用 Linux x64，世纪互联使用 Windows x64，每个 Function App 使用一个提供商。不要为此终结点启用语音路由。
 
 ## 1. 准备环境和权限
 
@@ -49,52 +49,11 @@ az bicep install
 
 ## 2. 构建和测试
 
-```powershell
-dotnet build .\dotnet\dotnet.csproj --configuration Release
-if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-dotnet test .\dotnet\tests\Epp.Otp.Tests.csproj --configuration Release
-if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-```
-
-预期：构建成功、测试全部通过，不发送真实短信。直接构建或还原 Function 项目，不单独构建 `obj` 中的生成项目。
-
-<a id="environment-configuration"></a>
-### 可选：本地运行
-
-在 [host.json](host.json) 同级目录创建 `local.settings.json`。下面的命令生成一次性测试私钥；不要用于 Azure，也不要覆盖已有的本地配置：
-
-```powershell
-Set-Location .\dotnet
-if (Test-Path .\local.settings.json) { throw 'local.settings.json already exists.' }
-$rsa = [System.Security.Cryptography.RSA]::Create(2048)
-try {
-    $pem = $rsa.ExportPkcs8PrivateKeyPem()
-    @{
-        IsEncrypted = $false
-        Values = @{
-            AzureWebJobsStorage = 'UseDevelopmentStorage=true'
-            FUNCTIONS_WORKER_RUNTIME = 'dotnet-isolated'
-            EPP_DECRYPTION_KEY_PEM = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem))
-        }
-    } | ConvertTo-Json -Depth 3 | Set-Content .\local.settings.json -Encoding utf8
-} finally {
-    $rsa.Dispose()
-}
-```
-
-在两个终端分别运行 `azurite --location .\artifacts\azurite`（仓库根目录）和 `func start --port 7071`（`dotnet` 目录）。预期列出 `SendOtp`，地址为 `http://localhost:7071/api/SendOtp`。仅允许本机访问，不要建立公网隧道。
-
 ### 世纪互联直连（独立部署入口）
 
-`aliyun-21v` 使用 **Windows Consumption（Y1 / Dynamic）**，不依赖 Flex Consumption。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动生成 Windows x64 包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。Consumption 按使用量计费，可能有冷启动；存储、Key Vault 和监控遥测可能另计费用。
+`aliyun-21v` 使用 **Windows Consumption（Y1 / Dynamic）**。先在全球版配置 Entra 身份，再切换世纪互联部署资源和 Windows x64 包；全球版不部署 Azure 资源。
 
-世纪互联脚本通过 Bicep 增量部署资源和角色；密钥、应用设置及代码发布仍由脚本处理。重跑时先校验资源归属，仅创建缺失资源，不覆盖已有资源或自定义设置；关键配置不符时停止，而不是自动修复所有配置漂移。不要同时对同一个资源组运行多个部署。
-
-脚本自动创建 Azure Files 内容共享，其连接字符串作为版本化机密存入 Key Vault，不写入 CLI 参数或明文应用设置。Azure Files 要求存储账号启用共享密钥；函数宿主存储仍使用托管身份。部署账号还需有存储账号 `listKeys` 权限。脚本在创建资源前读取世纪互联目标区域的 Windows 运行时能力，兼容 API 返回的 `11.0` 和 `v11.0` 版本格式；若不支持 .NET 11 隔离进程，会明确停止，不会自动降级运行时。
-
-脚本还会创建基于 Log Analytics 的 Application Insights，默认保留 30 天，通过 Function 的系统分配托管标识和 **Monitoring Metrics Publisher** 角色进行数据引入，并禁用本地身份验证。目标区域必须支持这些资源。
-
-**重复部署**：按第 2～6 步重新执行，保留本机全球版配置文件，沿用原订阅、资源组、区域和 Function App 名称。全球版阶段复用已有应用、证书、角色和授权；私钥自动读取，只需重新输入 AccessKey。部署脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。旧部署缺少监控资源时会自动补建；如果已有不同的 Application Insights 配置，脚本会停止，避免覆盖。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
+**重复部署**：按第 2～6 步重跑，保留本机全球版配置文件和原部署参数，重新输入 AccessKey。脚本复用身份、资源和 URL，重新发布代码并更新配置，仅为变化的密钥创建新版本；缺少监控资源时自动补建，已有不同的 Application Insights 配置时停止。更新期间服务会短暂中断；失败后检查公网访问状态，修复后重试。
 
 **1. 准备环境**
 
@@ -102,7 +61,7 @@ try {
 - 全球版：身份配置账号需有创建和管理应用、应用角色授权权限，通常需要激活 Privileged Role Administrator；订阅 Owner 不等于 Entra 管理员。应用、加密证书和私钥由脚本自动创建，无需手动准备。
 - 两阶段在同一台 Windows 电脑、同一 Windows 用户下执行。私钥使用 Windows DPAPI 加密保存在仓库外的 `$HOME\.azure-epp\aliyun-21v-global.json`，不会写入日志或明文 PEM 文件。保留此文件以便重试和更新，不要提交到 Git；切换 Azure 登录不会改变其解密权限。
 - 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`、`Microsoft.Insights` 和 `Microsoft.OperationalInsights`，且有订阅范围部署、创建资源组和资源以及分配角色的权限。使用新资源组和唯一的 Function App 名称。
-- 更新部署：确认有资源组范围部署、Function App 发布和配置权限、原 Key Vault 的机密读写权限，以及创建监控资源和分配角色的权限。仅支持本脚本创建的完整 Windows Consumption 部署；原有核心资源缺失或部署标签不匹配时会停止，不会把已有 FC1/Linux 资源原地转换为 Windows。如果之前在 FC1 能力预检处失败且尚未创建资源，可直接重跑世纪互联阶段；全球版应用、证书和本机配置无需重新创建。
+- 更新部署：确认有资源组范围部署、Function App 发布和配置权限、原 Key Vault 的机密读写权限，以及创建监控资源和分配角色的权限。仅支持本脚本创建的完整 Windows Consumption 部署；原有核心资源缺失或部署标签不匹配时会停止；全球版应用、证书和本机配置无需重新创建。
 
 **2. 登录全球版 Azure 并执行身份配置**
 
@@ -112,11 +71,8 @@ try {
 $globalTenant = '<全球版租户 ID>'
 $env:AZURE_CONFIG_DIR = Join-Path $HOME '.azure-epp-global'
 az cloud set --name AzureCloud
-if ($LASTEXITCODE) { throw '切换全球版云环境失败' }
-az login --tenant $globalTenant --allow-no-subscriptions --output none
-if ($LASTEXITCODE) { throw '全球版登录失败' }
-.\setup\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal `
-    -TenantId $globalTenant -ApproveDeployment
+az login --tenant $globalTenant --allow-no-subscriptions
+.\setup\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal -TenantId $globalTenant -ApproveDeployment
 ```
 
 只有身份配置验证成功后，才继续切换世纪互联。后续运行自动复用配置文件中记录的应用和证书；失败时保留配置文件，修复权限后重跑。若已有同名角色不兼容或注册的加密证书与本机记录不符，脚本会停止，不会覆盖或删除它们。证书到期前 30 天内会停止并要求处理，不会自动轮换生产密钥。
@@ -128,17 +84,14 @@ if ($LASTEXITCODE) { throw '全球版登录失败' }
 ```powershell
 $env:AZURE_CONFIG_DIR = Join-Path $HOME '.azure-epp-china'  # 单独保存 CLI 登录配置
 az cloud set --name AzureChinaCloud
-if ($LASTEXITCODE) { throw '切换云环境失败' }
 az login --tenant '<世纪互联租户 ID>' --output none
-if ($LASTEXITCODE) { throw '登录失败' }
 $subscription = '<世纪互联订阅 ID>'
 az account set --subscription $subscription
-if ($LASTEXITCODE) { throw '选择订阅失败' }
 ```
 
 **4. 填写参数**
 
-全球版租户、应用受众、令牌版本、证书 Key ID 和私钥由脚本从已验证的本机配置自动读取，不需填写。阿里云短信服务选 `sms`，号码认证服务选 `verification`。按提示输入 RAM AccessKey，不使用临时 STS 凭据。
+全球版租户、应用受众、令牌版本、证书 Key ID 和私钥由脚本从已验证的本机配置自动读取，不需填写。按提示输入 RAM AccessKey，不使用临时 STS 凭据。
 
 ```powershell
 $china = @{
@@ -148,7 +101,7 @@ $china = @{
     FunctionAppName = '<唯一的 Function App 名称>' # exp: entra-sms-app
     AliyunAccessKeyId = Read-Host 'Aliyun RAM AccessKey ID' -AsSecureString
     AliyunAccessKeySecret = Read-Host 'Aliyun RAM AccessKey Secret' -AsSecureString
-    SmsProduct = 'sms'
+    SmsProduct = 'sms' # 短信服务选 sms，号码认证服务选 verification
     SmsSignName = '<短信签名>'
     SmsTemplateCode = '<模板编号>'
 }
@@ -170,6 +123,17 @@ try {
 - 确认脚本对 `/api/SendOtp` 的匿名 POST 测试返回 `401`。在全球版 BYOT 测试策略中填写脚本输出的 HTTPS 地址，完成评估和受控短信测试后再切换生产策略。保留旧端点以便回退。
 - 在 Function App 的 **Monitoring > Application Insights** 打开关联资源；经过授权的测试后，在工作区查询 `AppRequests` 和 `AppTraces`，确认遥测实际到达。日志可能延迟数分钟，详细排查见 [Application Insights](../docs/APPLICATION-INSIGHTS%20-%20zh-CN.md)。
 - 检查并移除不再需要的部署者权限。若部署中断，检查公网访问并按需停用 Function；已创建的资源不会自动删除，仍可能产生费用。
+
+**配置 Application ID URI**：若之前已配置 `api://<应用客户端 ID>`，还需在全球版 Entra 应用注册的 **Manifest（清单）** 中，向 `identifierUris` 数组添加世纪互联 Function 的域名，并保留原有值。例如：
+
+```json
+{
+  "identifierUris": [
+    "api://<应用客户端 ID>",
+    "api://<世纪互联 Function 域名>/<应用客户端 ID>"
+  ]
+}
+```
 
 ## 3. 生成部署 ZIP
 
@@ -423,3 +387,29 @@ BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信�
 - 推荐在 B 的订阅中部署，并使用 B 的应用注册，符合[官方 BYOT 流程](https://learn.microsoft.com/entra/identity/authentication/bring-your-own-telephony-set-up)。
 - 若 Function 必须托管在 A，需要定制部署并确认支持边界，确保 B 侧用于加密的公钥与 Function 私钥匹配，同时正确验证令牌颁发者、受众和 Microsoft 调用方；当前脚本不提供此流程。
 - 集中短信服务可采用 B 的 BYOT Function 调用 A 的短信后端。实际 BYOT 请求由 Microsoft Entra 服务发起，不是由用户直接调用 Function。
+
+<a id="environment-configuration"></a>
+## 可选：本地运行
+
+在 [host.json](host.json) 同级目录创建 `local.settings.json`。下面的命令生成一次性测试私钥；不要用于 Azure，也不要覆盖已有的本地配置：
+
+```powershell
+Set-Location .\dotnet
+if (Test-Path .\local.settings.json) { throw 'local.settings.json already exists.' }
+$rsa = [System.Security.Cryptography.RSA]::Create(2048)
+try {
+    $pem = $rsa.ExportPkcs8PrivateKeyPem()
+    @{
+        IsEncrypted = $false
+        Values = @{
+            AzureWebJobsStorage = 'UseDevelopmentStorage=true'
+            FUNCTIONS_WORKER_RUNTIME = 'dotnet-isolated'
+            EPP_DECRYPTION_KEY_PEM = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pem))
+        }
+    } | ConvertTo-Json -Depth 3 | Set-Content .\local.settings.json -Encoding utf8
+} finally {
+    $rsa.Dispose()
+}
+```
+
+在两个终端分别运行 `azurite --location .\artifacts\azurite`（仓库根目录）和 `func start --port 7071`（`dotnet` 目录）。预期列出 `SendOtp`，地址为 `http://localhost:7071/api/SendOtp`。仅允许本机访问，不要建立公网隧道。
