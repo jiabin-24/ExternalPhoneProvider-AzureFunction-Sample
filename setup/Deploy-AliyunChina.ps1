@@ -82,17 +82,21 @@ function Wait-ChinaOperation($Description, [scriptblock] $Operation) {
         }
     }
 }
-function New-ChinaResource($Id, $Version, $Body) {
-    $uri = "$arm${Id}?api-version=$Version"
-    $null = Invoke-ChinaRequest PUT $uri $Body
-    Wait-ChinaOperation "Provisioning $Id" {
-        $resource = Invoke-ChinaRequest GET $uri
-        if ($resource.tags.deployment -ne $nonce) { throw 'Resource deployment tag mismatch.' }
-        if ($Id -eq $site) {
-            if ($resource.properties.state -ne 'Running') { throw 'Function App not ready.' }
-        } elseif ($resource.properties.provisioningState -ne 'Succeeded') { throw 'Resource not ready.' }
-        return $resource
+function Invoke-ChinaTemplate($Phase, $Parameters = @{}) {
+    $values = @(
+        "phase=$Phase", "location=$Location", "deploymentId=$nonce",
+        "tenantId=$($account.tenantId)", "functionAppName=$FunctionAppName"
+    )
+    foreach ($key in $Parameters.Keys) {
+        $value = $Parameters[$key]
+        if ($value -is [bool]) { $value = $value.ToString().ToLowerInvariant() }
+        $values += "$key=$value"
     }
+    $name = "epp-$Phase-$([guid]::NewGuid().ToString('N'))"
+    $result = Invoke-ChinaCli deployment group create --subscription $SubscriptionId `
+        --resource-group $ResourceGroupName --name $name --mode Incremental `
+        --template-file (Join-Path $PSScriptRoot 'infra\china-resources.bicep') --parameters @values
+    if ($result.properties.provisioningState -ne 'Succeeded') { throw "China Bicep deployment $Phase did not succeed." }
 }
 function Grant-ChinaRole($Scope, $Principal, $Type, $Role) {
     $roleId = "$sub/providers/Microsoft.Authorization/roleDefinitions/$Role"
@@ -109,11 +113,9 @@ function Grant-ChinaRole($Scope, $Principal, $Type, $Role) {
             throw 'Unexpected role assignment pagination URL.'
         }
     } while ($next)
-    $path = "$Scope/providers/Microsoft.Authorization/roleAssignments/$([guid]::NewGuid())"
-    $null = Invoke-ChinaRequest PUT "$arm${path}?api-version=2022-04-01" @{ properties = @{
-        roleDefinitionId = $roleId
-        principalId = $Principal; principalType = $Type
-    }}
+    $phase = if ($Scope -eq $vault) { 'vault-role' } elseif ($Scope -eq $storage) { 'storage-role' } elseif ($Scope -eq $insights) { 'insights-role' }
+    else { throw 'Unexpected role assignment scope.' }
+    Invoke-ChinaTemplate $phase @{ principalId = $Principal; principalType = $Type; roleDefinitionId = $Role }
 }
 
 $account = Invoke-ChinaCli account show
@@ -142,6 +144,25 @@ function Get-ChinaManagedResource($Id, $Version, $AllowMissing = $false) {
         ($resource.location -replace ' ', '') -ne $Location) { throw "Missing or mismatched aliyun-21v resource: $Id." }
     return $resource
 }
+function Wait-ChinaManagedResource($Id, $Version) {
+    Wait-ChinaOperation "Provisioning $Id" {
+        $resource = Get-ChinaManagedResource $Id $Version
+        if ($Id -eq $site) {
+            if ($resource.properties.state -ne 'Running') { throw 'Function App not ready.' }
+        } elseif ($resource.properties.provisioningState -ne 'Succeeded') { throw 'Resource not ready.' }
+        return $resource
+    }
+}
+function Assert-ChinaCoreResources($Storage, $Vault, $Plan) {
+    if (($Vault -and ($Vault.properties.tenantId -ne $account.tenantId -or
+            !$Vault.properties.enableRbacAuthorization -or !$Vault.properties.enablePurgeProtection)) -or
+        ($Storage -and ($Storage.kind -ne 'StorageV2' -or $Storage.sku.name -ne 'Standard_LRS' -or
+            !$Storage.properties.allowSharedKeyAccess -or $Storage.properties.allowBlobPublicAccess -or
+            !$Storage.properties.supportsHttpsTrafficOnly -or $Storage.properties.minimumTlsVersion -ne 'TLS1_2')) -or
+        ($Plan -and ($Plan.sku.name -ne 'Y1' -or $Plan.sku.tier -ne 'Dynamic' -or $Plan.properties.reserved))) {
+        throw 'Unexpected Key Vault, Windows Consumption plan, storage or Function App state.'
+    }
+}
 $deploymentId = Get-ChinaDeploymentId
 $updating = $null -ne $deploymentId
 $regions = Invoke-ChinaCli functionapp list-consumption-locations --subscription $SubscriptionId
@@ -154,15 +175,15 @@ if (!($runtimes | Where-Object {
     '~4' -in $_.supportedFunctionsExtensionVersions -and !$_.isDeprecated -and !$_.isHidden
 })) { throw 'Windows Consumption .NET 11 isolated unavailable in this region. No runtime downgrade was performed.' }
 
-$buildId = [guid]::NewGuid().ToString('N')
-$nonce = $deploymentId ?? $buildId
-if (!$updating) {
-    $availability = Invoke-ChinaRequest POST "$arm$sub/providers/Microsoft.Web/checknameavailability?api-version=2024-04-01" @{
-        name = $FunctionAppName; type = 'Microsoft.Web/sites'
-    }
-    if ($availability.nameAvailable -ne $true) { throw 'Function App name unavailable in Azure China.' }
+foreach ($template in 'china-group.bicep', 'china-resources.bicep') {
+    $path = Join-Path $PSScriptRoot "infra\$template"
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing China Bicep template: $template." }
+    $null = & az bicep build --file $path --stdout --only-show-errors 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "Could not compile $template; verify the Bicep CLI installation." }
 }
 
+$buildId = [guid]::NewGuid().ToString('N')
+$nonce = $deploymentId ?? $buildId
 $root = Split-Path -Parent $PSScriptRoot
 $zip = Join-Path $root "artifacts\dotnet\china-$buildId.zip"
 
@@ -174,8 +195,9 @@ function Publish-ChinaFunction {
     $plan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-y1"
     $share = "$storage/fileServices/default/shares/$FunctionAppName"
     $site = "$group/providers/Microsoft.Web/sites/$FunctionAppName"
+    $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/epp-$($nonce.Substring(0, 20))-logs"
+    $insights = "$group/providers/Microsoft.Insights/components/epp-$($nonce.Substring(0, 20))-insights"
     $siteUrl = "$arm${site}?api-version=2024-04-01"
-    $base = @{ location = $Location; tags = @{ managedBy = 'EPP-AliyunChina'; deployment = $nonce } }
     $blob = "https://$storageName.blob.core.chinacloudapi.cn"
     $kvToken = Get-ChinaToken 'https://vault.azure.cn'
     # The local build may take several minutes. Recheck before the first write.
@@ -184,15 +206,19 @@ function Publish-ChinaFunction {
     $existingVault = Get-ChinaManagedResource $vault '2023-07-01' $true
     $existingPlan = Get-ChinaManagedResource $plan '2024-04-01' $true
     $app = Get-ChinaManagedResource $site '2024-04-01' $true
+    $existingWorkspace = Get-ChinaManagedResource $workspace '2023-09-01' $true
+    $existingInsights = Get-ChinaManagedResource $insights '2020-02-02' $true
     $creatingApp = $null -eq $app
-    if (($existingVault -and ($existingVault.properties.tenantId -ne $account.tenantId -or
-            !$existingVault.properties.enableRbacAuthorization -or !$existingVault.properties.enablePurgeProtection)) -or
-        ($existingStorage -and ($existingStorage.kind -ne 'StorageV2' -or $existingStorage.sku.name -ne 'Standard_LRS' -or
-            !$existingStorage.properties.allowSharedKeyAccess -or $existingStorage.properties.allowBlobPublicAccess -or
-            !$existingStorage.properties.supportsHttpsTrafficOnly -or $existingStorage.properties.minimumTlsVersion -ne 'TLS1_2')) -or
-        ($existingPlan -and ($existingPlan.sku.name -ne 'Y1' -or $existingPlan.sku.tier -ne 'Dynamic' -or $existingPlan.properties.reserved)) -or
-        ($app -and ($app.kind -ne 'functionapp' -or $app.properties.serverFarmId -ne $plan -or $app.properties.state -ne 'Running'))) {
+    $initializingApp = $creatingApp
+    Assert-ChinaCoreResources $existingStorage $existingVault $existingPlan
+    if ($app -and ($app.kind -ne 'functionapp' -or $app.properties.serverFarmId -ne $plan -or $app.properties.state -ne 'Running')) {
         throw 'Unexpected Key Vault, Windows Consumption plan, storage or Function App state.'
+    }
+    if ($existingInsights -and (!$existingWorkspace -or
+            $existingInsights.properties.WorkspaceResourceId -ine $workspace -or
+            !$existingInsights.properties.DisableLocalAuth -or
+            [string]::IsNullOrWhiteSpace($existingInsights.properties.ConnectionString))) {
+        throw 'Unexpected Application Insights configuration or missing workspace.'
     }
     $existingShare = if ($existingStorage) { Invoke-ChinaRequest GET "$arm${share}?api-version=2023-05-01" -AcceptMissing $true }
     if (!$creatingApp) {
@@ -201,55 +227,63 @@ function Publish-ChinaFunction {
         }
         Write-Host "Updating $FunctionAppName in $ResourceGroupName (Windows Consumption Y1)."
         $previous = (Invoke-ChinaRequest POST "$arm$site/config/appsettings/list?api-version=2024-04-01").properties
-        if ($previous.EPP_PROVIDER_NAME -cne 'aliyun-21v' -or $previous.AzureWebJobsStorage__blobServiceUri -ne $blob -or
-            $previous.WEBSITE_CONTENTSHARE -cne $FunctionAppName) {
+        $initializingApp = $app.properties.publicNetworkAccess -eq 'Disabled' -and $previous.Count -eq 0
+        if (!$initializingApp -and ($previous.EPP_PROVIDER_NAME -cne 'aliyun-21v' -or
+            $previous.AzureWebJobsStorage__blobServiceUri -ne $blob -or
+            $previous.WEBSITE_CONTENTSHARE -cne $FunctionAppName)) {
             throw 'Existing app is not the expected aliyun-21v deployment.'
         }
+        if (($previous.APPLICATIONINSIGHTS_CONNECTION_STRING -and
+                (!$existingInsights -or $previous.APPLICATIONINSIGHTS_CONNECTION_STRING -cne $existingInsights.properties.ConnectionString)) -or
+            ($previous.APPLICATIONINSIGHTS_AUTHENTICATION_STRING -and
+                $previous.APPLICATIONINSIGHTS_AUTHENTICATION_STRING -cne 'Authorization=AAD')) {
+            throw 'Existing Application Insights settings differ from the managed deployment; resolve them before continuing.'
+        }
     } else {
+        $availability = Invoke-ChinaRequest POST "$arm$sub/providers/Microsoft.Web/checknameavailability?api-version=2024-04-01" @{
+            name = $FunctionAppName; type = 'Microsoft.Web/sites'
+        }
+        if ($availability.nameAvailable -ne $true) { throw 'Function App name unavailable in Azure China.' }
         if ($updating) {
-            $availability = Invoke-ChinaRequest POST "$arm$sub/providers/Microsoft.Web/checknameavailability?api-version=2024-04-01" @{
-                name = $FunctionAppName; type = 'Microsoft.Web/sites'
-            }
-            if ($availability.nameAvailable -ne $true) { throw 'Function App name unavailable in Azure China.' }
             Write-Host "Resuming $FunctionAppName in $ResourceGroupName (Windows Consumption Y1)."
         } else {
             Write-Host "Creating China resources in $ResourceGroupName (Windows Consumption Y1)."
-            $null = New-ChinaResource $group '2022-09-01' $base
+            $result = Invoke-ChinaCli deployment sub create --subscription $SubscriptionId --location $Location `
+                --name "epp-group-$buildId" --template-file (Join-Path $PSScriptRoot 'infra\china-group.bicep') `
+                --parameters "resourceGroupName=$ResourceGroupName" "location=$Location" "deploymentId=$nonce"
+            if ($result.properties.provisioningState -ne 'Succeeded' -or (Get-ChinaDeploymentId) -cne $nonce) {
+                throw 'China Bicep resource group deployment did not succeed.'
+            }
         }
     }
-    if (!$existingStorage) {
-        $null = New-ChinaResource $storage '2023-05-01' ($base + @{
-            kind = 'StorageV2'; sku = @{ name = 'Standard_LRS' }
-            properties = @{ allowBlobPublicAccess = $false; allowSharedKeyAccess = $true; minimumTlsVersion = 'TLS1_2'; supportsHttpsTrafficOnly = $true }
-        })
+    if (!$existingWorkspace -or !$existingInsights -or !$existingStorage -or !$existingVault -or !$existingPlan) {
+        Invoke-ChinaTemplate 'base' @{
+            createWorkspace = !$existingWorkspace; createInsights = !$existingInsights
+            createStorage = !$existingStorage; createVault = !$existingVault; createPlan = !$existingPlan
+        }
     }
-    if (!$existingVault) {
-        $null = New-ChinaResource $vault '2023-07-01' ($base + @{ properties = @{
-            tenantId = $account.tenantId; sku = @{ family = 'A'; name = 'standard' }
-            enableRbacAuthorization = $true; enablePurgeProtection = $true; accessPolicies = @()
-        }})
+    $existingWorkspace ??= Wait-ChinaManagedResource $workspace '2023-09-01'
+    $existingInsights ??= Wait-ChinaManagedResource $insights '2020-02-02'
+    $existingStorage ??= Wait-ChinaManagedResource $storage '2023-05-01'
+    $existingVault ??= Wait-ChinaManagedResource $vault '2023-07-01'
+    $existingPlan ??= Wait-ChinaManagedResource $plan '2024-04-01'
+    Assert-ChinaCoreResources $existingStorage $existingVault $existingPlan
+    if ($existingInsights.properties.WorkspaceResourceId -ine $workspace -or
+        !$existingInsights.properties.DisableLocalAuth -or
+        [string]::IsNullOrWhiteSpace($existingInsights.properties.ConnectionString)) {
+        throw 'Unexpected Application Insights configuration or missing connection string.'
     }
-    if ($creatingApp) {
+    if ($initializingApp) {
         Grant-ChinaRole $vault $operator User 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7' # Key Vault Secrets Officer
-    }
-    if (!$existingShare) {
-        $null = Invoke-ChinaRequest PUT "$arm${share}?api-version=2023-05-01" @{ properties = @{ shareQuota = 5 } }
-    }
-    if (!$existingPlan) {
-        $null = New-ChinaResource $plan '2024-04-01' ($base + @{
-            kind = 'functionapp'; sku = @{ name = 'Y1'; tier = 'Dynamic' }
-            properties = @{ reserved = $false }
-        })
     }
     if ($creatingApp) {
         if ($null -ne (Invoke-ChinaRequest GET $siteUrl -AcceptMissing $true)) { throw 'Refusing to overwrite an existing Function App.' }
-        $app = New-ChinaResource $site '2024-04-01' ($base + @{
-            kind = 'functionapp'; identity = @{ type = 'SystemAssigned' }
-            properties = @{
-                serverFarmId = $plan; httpsOnly = $true; publicNetworkAccess = 'Disabled'; keyVaultReferenceIdentity = 'SystemAssigned'
-                siteConfig = @{ http20Enabled = $true; minTlsVersion = '1.2'; netFrameworkVersion = 'v11.0'; use32BitWorkerProcess = $false }
-            }
-        })
+    }
+    if (!$existingShare -or $creatingApp) {
+        Invoke-ChinaTemplate 'site' @{ createShare = !$existingShare; createSite = $creatingApp }
+    }
+    if ($creatingApp) {
+        $app = Wait-ChinaManagedResource $site '2024-04-01'
     }
     if ($app.tags.deployment -ne $nonce -or !$app.identity.principalId -or !$app.properties.httpsOnly -or
         ($creatingApp -and $app.properties.publicNetworkAccess -ne 'Disabled') -or $app.properties.defaultHostName -notmatch '^[a-z0-9-]+(?:\.[a-z0-9-]+)?\.chinacloudsites\.cn\z') {
@@ -259,12 +293,13 @@ function Publish-ChinaFunction {
     if ($config.netFrameworkVersion -ne 'v11.0' -or $config.use32BitWorkerProcess -ne $false -or $config.linuxFxVersion) {
         throw 'Unexpected Windows .NET 11 x64 runtime configuration.'
     }
-    if ($creatingApp) {
-        Grant-ChinaRole $vault $app.identity.principalId ServicePrincipal '4633458b-17de-408a-b874-0445c86b69e6' # Key Vault Secrets User
-        Grant-ChinaRole $storage $app.identity.principalId ServicePrincipal 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b' # Storage Blob Data Owner
-    }
+    Grant-ChinaRole $vault $app.identity.principalId ServicePrincipal '4633458b-17de-408a-b874-0445c86b69e6' # Key Vault Secrets User
+    Grant-ChinaRole $storage $app.identity.principalId ServicePrincipal 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b' # Storage Blob Data Owner
+    Grant-ChinaRole $insights $app.identity.principalId ServicePrincipal '3913510d-42f4-4e42-8a64-420c390055eb' # Monitoring Metrics Publisher
     $settings = @{
         FUNCTIONS_EXTENSION_VERSION = '~4'; FUNCTIONS_WORKER_RUNTIME = 'dotnet-isolated'
+        APPLICATIONINSIGHTS_CONNECTION_STRING = $existingInsights.properties.ConnectionString
+        APPLICATIONINSIGHTS_AUTHENTICATION_STRING = 'Authorization=AAD'
         WEBSITE_RUN_FROM_PACKAGE = '1'; WEBSITE_CONTENTSHARE = $FunctionAppName
         WEBSITE_SKIP_CONTENTSHARE_VALIDATION = '1'; WEBSITE_ENABLE_SYNC_UPDATE_SITE = 'true'
         AzureWebJobsStorage__credential = 'managedidentity'; AzureWebJobsStorage__blobServiceUri = $blob

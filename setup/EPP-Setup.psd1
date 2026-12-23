@@ -7,6 +7,8 @@
     Infrastructure = @(
         'infra/main.bicep'
         'infra/resources.bicep'
+        'infra/china-group.bicep'
+        'infra/china-resources.bicep'
     )
     ProviderCatalog = 'providers/catalog.json'
     PackageCatalog = 'packages/catalog.json'

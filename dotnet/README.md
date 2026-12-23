@@ -86,19 +86,23 @@ try {
 
 ### 世纪互联直连（独立部署入口）
 
-`aliyun-21v` 使用 **Windows Consumption（Y1 / Dynamic）**，不依赖 Flex Consumption。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动生成 Windows x64 包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。Consumption 按使用量计费，可能有冷启动；存储和 Key Vault 另计费用。
+`aliyun-21v` 使用 **Windows Consumption（Y1 / Dynamic）**，不依赖 Flex Consumption。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动生成 Windows x64 包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。Consumption 按使用量计费，可能有冷启动；存储、Key Vault 和监控遥测可能另计费用。
+
+世纪互联脚本通过 Bicep 增量部署资源和角色；密钥、应用设置及代码发布仍由脚本处理。重跑时先校验资源归属，仅创建缺失资源，不覆盖已有资源或自定义设置；关键配置不符时停止，而不是自动修复所有配置漂移。不要同时对同一个资源组运行多个部署。
 
 脚本自动创建 Azure Files 内容共享，其连接字符串作为版本化机密存入 Key Vault，不写入 CLI 参数或明文应用设置。Azure Files 要求存储账号启用共享密钥；函数宿主存储仍使用托管身份。部署账号还需有存储账号 `listKeys` 权限。脚本在创建资源前读取世纪互联目标区域的 Windows 运行时能力，兼容 API 返回的 `11.0` 和 `v11.0` 版本格式；若不支持 .NET 11 隔离进程，会明确停止，不会自动降级运行时。
 
-**重复部署**：按第 2～6 步重新执行，保留本机全球版配置文件，沿用原订阅、资源组、区域和 Function App 名称。全球版阶段复用已有应用、证书、角色和授权；私钥自动读取，只需重新输入 AccessKey。部署脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
+脚本还会创建基于 Log Analytics 的 Application Insights，默认保留 30 天，通过 Function 的系统分配托管标识和 **Monitoring Metrics Publisher** 角色进行数据引入，并禁用本地身份验证。目标区域必须支持这些资源。
+
+**重复部署**：按第 2～6 步重新执行，保留本机全球版配置文件，沿用原订阅、资源组、区域和 Function App 名称。全球版阶段复用已有应用、证书、角色和授权；私钥自动读取，只需重新输入 AccessKey。部署脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。旧部署缺少监控资源时会自动补建；如果已有不同的 Application Insights 配置，脚本会停止，避免覆盖。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
 
 **1. 准备环境**
 
-- 在仓库根目录打开 PowerShell 7.5+，安装 .NET 11 SDK 和最新版 Azure CLI。
+- 在仓库根目录打开 PowerShell 7.5+，安装 .NET 11 SDK、最新版 Azure CLI 和 Bicep CLI（`az bicep version`）。
 - 全球版：身份配置账号需有创建和管理应用、应用角色授权权限，通常需要激活 Privileged Role Administrator；订阅 Owner 不等于 Entra 管理员。应用、加密证书和私钥由脚本自动创建，无需手动准备。
 - 两阶段在同一台 Windows 电脑、同一 Windows 用户下执行。私钥使用 Windows DPAPI 加密保存在仓库外的 `$HOME\.azure-epp\aliyun-21v-global.json`，不会写入日志或明文 PEM 文件。保留此文件以便重试和更新，不要提交到 Git；切换 Azure 登录不会改变其解密权限。
-- 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`，且有创建资源和分配角色的权限。使用新资源组和唯一的 Function App 名称。
-- 更新部署：确认有 Function App 发布和配置权限、原 Key Vault 的机密读写权限。仅支持本脚本创建的完整 Windows Consumption 部署；资源缺失或部署标签不匹配时会停止，不会把已有 FC1/Linux 资源原地转换为 Windows。如果之前在 FC1 能力预检处失败且尚未创建资源，可直接重跑世纪互联阶段；全球版应用、证书和本机配置无需重新创建。
+- 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`、`Microsoft.Insights` 和 `Microsoft.OperationalInsights`，且有订阅范围部署、创建资源组和资源以及分配角色的权限。使用新资源组和唯一的 Function App 名称。
+- 更新部署：确认有资源组范围部署、Function App 发布和配置权限、原 Key Vault 的机密读写权限，以及创建监控资源和分配角色的权限。仅支持本脚本创建的完整 Windows Consumption 部署；原有核心资源缺失或部署标签不匹配时会停止，不会把已有 FC1/Linux 资源原地转换为 Windows。如果之前在 FC1 能力预检处失败且尚未创建资源，可直接重跑世纪互联阶段；全球版应用、证书和本机配置无需重新创建。
 
 **2. 登录全球版 Azure 并执行身份配置**
 
@@ -164,6 +168,7 @@ try {
 **6. 验证并切换**
 
 - 确认脚本对 `/api/SendOtp` 的匿名 POST 测试返回 `401`。在全球版 BYOT 测试策略中填写脚本输出的 HTTPS 地址，完成评估和受控短信测试后再切换生产策略。保留旧端点以便回退。
+- 在 Function App 的 **Monitoring > Application Insights** 打开关联资源；经过授权的测试后，在工作区查询 `AppRequests` 和 `AppTraces`，确认遥测实际到达。日志可能延迟数分钟，详细排查见 [Application Insights](../docs/APPLICATION-INSIGHTS%20-%20zh-CN.md)。
 - 检查并移除不再需要的部署者权限。若部署中断，检查公网访问并按需停用 Function；已创建的资源不会自动删除，仍可能产生费用。
 
 ## 3. 生成部署 ZIP

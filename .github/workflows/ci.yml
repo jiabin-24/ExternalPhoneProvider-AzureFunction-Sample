@@ -61,6 +61,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           az bicep build --file (Join-Path $env:GITHUB_WORKSPACE 'setup/infra/main.bicep') --outfile (Join-Path $env:RUNNER_TEMP 'epp-main.json')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          az bicep build --file (Join-Path $env:GITHUB_WORKSPACE 'setup/infra/china-group.bicep') --outfile (Join-Path $env:RUNNER_TEMP 'epp-china-group.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          az bicep build --file (Join-Path $env:GITHUB_WORKSPACE 'setup/infra/china-resources.bicep') --outfile (Join-Path $env:RUNNER_TEMP 'epp-china-resources.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test China Bicep resource guards
+        shell: pwsh
+        run: ./setup/tests/ChinaBicep.Tests.ps1 -GroupTemplatePath (Join-Path $env:RUNNER_TEMP 'epp-china-group.json') -ResourcesTemplatePath (Join-Path $env:RUNNER_TEMP 'epp-china-resources.json')
       - name: Test service plans without Azure access
         shell: pwsh
         run: ./setup/tests/ServicePlans.Tests.ps1 -TemplatePath (Join-Path $env:RUNNER_TEMP 'epp-main.json')

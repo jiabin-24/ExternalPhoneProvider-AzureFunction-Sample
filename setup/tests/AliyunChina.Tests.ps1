@@ -13,6 +13,8 @@ $parameters = @{
     SmsSignName = '测试'; SmsTemplateCode = 'template'
 }
 $rsa.Dispose()
+$testSubscriptionId = $parameters.SubscriptionId
+$testResourceGroupName = $parameters.ResourceGroupName
 $tenant = [guid]::NewGuid().ToString()
 $operatorId = [guid]::NewGuid().ToString()
 function Reset-State {
@@ -21,6 +23,8 @@ function Reset-State {
         sites = @{}; settings = @{}; ingress = @(); uploaded = $false; synced = $false; resolved = 0
         cli = @(); secrets = @(); vault = @{}; omitMarker = $false; resolvedVersion = $null
         deprecated = $false; worker = 'dotnet-isolated'; extension = '~4'; storageKey = 'fake-storage-key'; failPattern = ''
+        insightsMissingConnection = $false; mutations = 0; failRole = ''; failBicep = $false; failAfterSite = $false
+        reads = @{}; nameAvailable = $true
     }
 }
 function Assert($Value, $Message) { if (!$Value) { throw $Message } }
@@ -32,10 +36,22 @@ function Expect-Failure([scriptblock] $Action, $Pattern) {
     throw "Expected failure: $Pattern"
 }
 function Start-Sleep { }
+function Invoke-MockDeploymentResource($Path, $Data) {
+    $result = Invoke-WebRequest -Method PUT -Uri "https://management.chinacloudapi.cn${Path}?api-version=test" `
+        -Token (ConvertTo-SecureString 'fake-token' -AsPlainText -Force) -MaximumRedirection 0 `
+        -Body (ConvertTo-Json -InputObject $Data -Depth 20 -Compress)
+    if ($result.StatusCode -notin 200, 201, 202, 204) { throw 'Mock Bicep deployment failed.' }
+}
 function az {
     $script:LASTEXITCODE = 0
     $state.cli += ($args -join ' ')
     switch ($args[1]) {
+        'build' {
+            Assert ($args[0] -eq 'bicep' -and $args -contains '--stdout' -and
+                (Test-Path -LiteralPath $args[$args.IndexOf('--file') + 1])) 'Expected a local Bicep compile.'
+            if ($state.failBicep) { $script:LASTEXITCODE = 1; return }
+            '{}'
+        }
         'show' { @{ environmentName = $state.cloud; id = $parameters.SubscriptionId; tenantId = $tenant; user = @{ type = 'user' } } | ConvertTo-Json }
         'list-consumption-locations' {
             Assert ($args -notcontains '--linux-workers-enabled') 'Consumption preflight must target Windows.'
@@ -46,6 +62,85 @@ function az {
             if ($state.publishError) { $script:LASTEXITCODE = 1; return }
             $state.uploaded = $true
             '{}'
+        }
+        { $_ -in @('sub', 'group') } {
+            $values = @{}
+            $start = $args.IndexOf('--parameters') + 1
+            for ($i = $start; $i -lt $args.Count -and !$args[$i].StartsWith('--'); $i++) {
+                $parts = $args[$i].Split('=', 2)
+                $values[$parts[0]] = $parts[1]
+            }
+            $template = $args[$args.IndexOf('--template-file') + 1]
+            Assert (Test-Path -LiteralPath $template) 'Missing Bicep template.'
+            $group = "/subscriptions/$testSubscriptionId/resourceGroups/$testResourceGroupName"
+            $base = @{ location = $values.location; tags = @{ managedBy = 'EPP-AliyunChina'; deployment = $values.deploymentId } }
+            try {
+                if ($args[1] -eq 'sub') {
+                    Assert ($template.EndsWith('china-group.bicep')) 'Expected resource group Bicep.'
+                    Invoke-MockDeploymentResource $group $base
+                } else {
+                    Assert ($template.EndsWith('china-resources.bicep') -and $args -contains 'Incremental') 'Expected incremental resource Bicep.'
+                    $suffix = $values.deploymentId.Substring(0, 20)
+                    $storage = "$group/providers/Microsoft.Storage/storageAccounts/epp$suffix"
+                    $vault = "$group/providers/Microsoft.KeyVault/vaults/epp-$suffix"
+                    $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/epp-$suffix-logs"
+                    $insights = "$group/providers/Microsoft.Insights/components/epp-$suffix-insights"
+                    switch ($values.phase) {
+                        'base' {
+                            if ($values.createWorkspace -eq 'true') {
+                                Invoke-MockDeploymentResource $workspace ($base + @{ properties = @{ sku = @{ name = 'PerGB2018' }; retentionInDays = 30 } })
+                            }
+                            if ($values.createInsights -eq 'true') {
+                                Invoke-MockDeploymentResource $insights ($base + @{ kind = 'web'; properties = @{
+                                    WorkspaceResourceId = $workspace; DisableLocalAuth = $true
+                                } })
+                            }
+                            if ($values.createStorage -eq 'true') {
+                                Invoke-MockDeploymentResource $storage ($base + @{ kind = 'StorageV2'; sku = @{ name = 'Standard_LRS' }; properties = @{
+                                    allowBlobPublicAccess = $false; allowSharedKeyAccess = $true; minimumTlsVersion = 'TLS1_2'; supportsHttpsTrafficOnly = $true
+                                } })
+                            }
+                            if ($values.createVault -eq 'true') {
+                                Invoke-MockDeploymentResource $vault ($base + @{ properties = @{
+                                    tenantId = $tenant; enableRbacAuthorization = $true; enablePurgeProtection = $true
+                                } })
+                            }
+                            if ($values.createPlan -eq 'true') {
+                                Invoke-MockDeploymentResource "$group/providers/Microsoft.Web/serverfarms/test-epp-y1" ($base + @{
+                                    kind = 'functionapp'; sku = @{ name = 'Y1'; tier = 'Dynamic' }; properties = @{ reserved = $false }
+                                })
+                            }
+                        }
+                        'site' {
+                            if ($values.createShare -eq 'true') {
+                                Invoke-MockDeploymentResource "$storage/fileServices/default/shares/test-epp" @{ properties = @{ shareQuota = 5 } }
+                            }
+                            if ($values.createSite -eq 'true') {
+                                Invoke-MockDeploymentResource "$group/providers/Microsoft.Web/sites/test-epp" ($base + @{
+                                    kind = 'functionapp'; identity = @{ type = 'SystemAssigned' }; properties = @{
+                                        serverFarmId = "$group/providers/Microsoft.Web/serverfarms/test-epp-y1"
+                                        httpsOnly = $true; publicNetworkAccess = 'Disabled'
+                                        siteConfig = @{ netFrameworkVersion = 'v11.0'; use32BitWorkerProcess = $false }
+                                    }
+                                })
+                                if ($state.failAfterSite) { throw 'Mock deployment failed after creating the site.' }
+                            }
+                        }
+                        { $_ -in 'vault-role', 'storage-role', 'insights-role' } {
+                            if ($values.roleDefinitionId -eq $state.failRole) { throw 'Mock role deployment failed.' }
+                            $scope = switch ($values.phase) { 'vault-role' { $vault } 'storage-role' { $storage } 'insights-role' { $insights } }
+                            Invoke-MockDeploymentResource "$scope/providers/Microsoft.Authorization/roleAssignments/$([guid]::NewGuid())" @{
+                                properties = @{
+                                    roleDefinitionId = "/subscriptions/$testSubscriptionId/providers/Microsoft.Authorization/roleDefinitions/$($values.roleDefinitionId)"
+                                    principalId = $values.principalId; principalType = $values.principalType
+                                }
+                            }
+                        }
+                        default { throw 'Unexpected Bicep deployment phase.' }
+                    }
+                }
+            } catch { $script:LASTEXITCODE = 1; return }
+            @{ properties = @{ provisioningState = 'Succeeded' } } | ConvertTo-Json -Depth 10
         }
         'signed-in-user' { @{ id = $operatorId } | ConvertTo-Json }
         'get-access-token' { @{ subscription = $parameters.SubscriptionId; tenant = $tenant; accessToken = 'fake-token' } | ConvertTo-Json }
@@ -70,8 +165,13 @@ function Invoke-WebRequest {
                 supportedFunctionsExtensionVersions = @($state.extension) }
         } }) }) } }) }
     }
-    if ($path.EndsWith('/checknameavailability')) { return Reply @{ nameAvailable = $true } }
+    if ($path.EndsWith('/checknameavailability')) { return Reply @{ nameAvailable = $state.nameAvailable } }
+    if ($Method -eq 'GET') {
+        if (!$state.reads.ContainsKey($path)) { $state.reads[$path] = 0 }
+        $state.reads[$path]++
+    }
     if ($Method -ne 'GET') { $state.writes++ }
+    if ($Method -in 'PUT', 'PATCH', 'DELETE') { $state.mutations++ }
     if ($Uri.Host.EndsWith('.vault.azure.cn')) {
         if ($Method -eq 'GET') {
             if (!$state.vault.ContainsKey($path)) { return Reply @{} 404 }
@@ -112,6 +212,9 @@ function Invoke-WebRequest {
     if ($path -match '/providers/Microsoft.Authorization/roleAssignments/') {
         $data.properties.scope = $path.Substring(0, $path.LastIndexOf('/providers/Microsoft.Authorization/roleAssignments/'))
     }
+    if ($path -match '/providers/Microsoft.Insights/components/[^/]+$' -and !$state.insightsMissingConnection) {
+        $data.properties.ConnectionString = 'InstrumentationKey=00000000-0000-0000-0000-000000000001;IngestionEndpoint=https://chinaeast2.in.applicationinsights.azure.cn/'
+    }
     if ($path.EndsWith('/sites/test-epp')) {
         $state.ingress += $data.properties.publicNetworkAccess
         if ($Method -eq 'PATCH') {
@@ -128,6 +231,7 @@ function Invoke-WebRequest {
 try {
     $null = New-Item -ItemType Directory -Path (Join-Path $folder 'setup')
     Copy-Item (Join-Path $PSScriptRoot '..\Deploy-AliyunChina.ps1') $deploy
+    Copy-Item (Join-Path $PSScriptRoot '..\infra') (Join-Path $folder 'setup\infra') -Recurse
     @'
 param([switch]$China, $OutputPath)
 if (!$China) { throw 'Missing -China.' }
@@ -163,6 +267,14 @@ try {
         Assert ($state.writes -eq 0) 'Unsupported Windows runtime wrote cloud resources.'
     }
     Reset-State
+    $state.failBicep = $true
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Could not compile'
+    Assert ($state.writes -eq 0) 'Bicep compilation failure must occur before resource writes.'
+    Reset-State
+    $state.nameAvailable = $false
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Function App name unavailable'
+    Assert ($state.mutations -eq 0) 'Unavailable Function App name must not create resources.'
+    Reset-State
     $output = & $deploy @parameters -ApproveDeployment *>&1 | Out-String
     $plan = $state.sites[($state.sites.Keys -like '*/serverfarms/*')[0]]
     Assert ($plan.sku.name -eq 'Y1' -and $plan.sku.tier -eq 'Dynamic' -and !$plan.properties.reserved -and
@@ -172,6 +284,18 @@ try {
         $site.properties.siteConfig.netFrameworkVersion -eq 'v11.0' -and !$site.properties.siteConfig.use32BitWorkerProcess) 'Expected Windows x64 site without Flex configuration.'
     Assert ($state.settings.WEBSITE_RUN_FROM_PACKAGE -eq '1' -and $state.settings.FUNCTIONS_WORKER_RUNTIME -eq 'dotnet-isolated' -and
         $state.settings.FUNCTIONS_EXTENSION_VERSION -eq '~4') 'Missing Windows runtime/package settings.'
+    $workspacePath = @($state.sites.Keys | Where-Object { $_ -match '/providers/Microsoft.OperationalInsights/workspaces/[^/]+$' })[0]
+    $insightsPath = @($state.sites.Keys | Where-Object { $_ -match '/providers/Microsoft.Insights/components/[^/]+$' })[0]
+    $insights = $state.sites[$insightsPath]
+    $metricsRolePath = @($state.sites.Keys | Where-Object {
+        $_ -like "$insightsPath/providers/Microsoft.Authorization/roleAssignments/*"
+    })[0]
+    Assert ($workspacePath -and $insightsPath -and $insights.properties.WorkspaceResourceId -eq $workspacePath -and
+        $insights.properties.DisableLocalAuth -and $state.sites[$workspacePath].properties.retentionInDays -eq 30) 'Missing workspace-based, Entra-only monitoring.'
+    Assert ($state.settings.APPLICATIONINSIGHTS_CONNECTION_STRING -ceq $insights.properties.ConnectionString -and
+        $state.settings.APPLICATIONINSIGHTS_AUTHENTICATION_STRING -ceq 'Authorization=AAD' -and
+        $state.sites[$metricsRolePath].properties.principalId -eq $site.identity.principalId -and
+        $state.sites[$metricsRolePath].properties.roleDefinitionId -match '/3913510d-42f4-4e42-8a64-420c390055eb$') 'Missing monitoring connection or identity role.'
     Assert ($state.settings.WEBSITE_CONTENTSHARE -eq 'test-epp' -and $state.settings.WEBSITE_SKIP_CONTENTSHARE_VALIDATION -eq '1' -and
         ($state.sites.Keys -like '*/fileServices/default/shares/test-epp').Count -eq 1) 'Content share must be created before mounting Key Vault-referenced storage.'
     Assert ($state.settings.WEBSITE_CONTENTAZUREFILECONNECTIONSTRING -match '^@Microsoft.KeyVault\(SecretUri=https://.+\.vault\.azure\.cn/secrets/website-contentazurefileconnectionstring/[a-f0-9]{32}\)$') 'Content connection string must be a versioned Key Vault reference.'
@@ -184,11 +308,17 @@ try {
     $count = $state.sites.Count
     $state.settings.CUSTOM_SETTING = 'preserve'
     $state.resolved = 0; $state.uploaded = $state.synced = $false
+    $state.reads = @{}
     $update = $parameters.Clone()
     $update.SmsTemplateCode = 'updated'
     $update.AliyunAccessKeySecret = ConvertTo-SecureString 'rotated-secret' -AsPlainText -Force
     $output = & $deploy @update -ApproveDeployment *>&1 | Out-String
     Assert ($state.sites.Count -eq $count -and $state.uploaded -and $state.synced) 'Update must republish without creating resources or grants.'
+    foreach ($path in @($workspacePath, $insightsPath) + @($state.sites.Keys | Where-Object {
+        $_ -match '/providers/Microsoft\.(Storage/storageAccounts|KeyVault/vaults|Web/serverfarms)/[^/]+$'
+    })) {
+        Assert ($state.reads[$path] -eq 1) "Existing resource should be read once: $path"
+    }
     Assert ($state.settings.CUSTOM_SETTING -eq 'preserve' -and $state.settings.ALIYUN_SMS_TEMPLATE_CODE -eq 'updated') 'Settings merge failed.'
     Assert ($state.secrets.Count -eq 5 -and $state.settings.ALIBABA_CLOUD_ACCESS_KEY_SECRET.EndsWith('/' + ('c' * 32) + ')')) 'Only the changed credential should rotate.'
     Assert ($output -notmatch 'rotated-secret|PRIVATE KEY' -and ($state.ingress -join ',') -eq 'Disabled,Enabled,Disabled,Enabled') 'Unsafe update.'
@@ -196,6 +326,31 @@ try {
     $state.settings.Timestamp = '2026-12-22T11:00:00Z'
     $null = & $deploy @update -ApproveDeployment 6>$null
     Assert ($state.uploaded -and $state.secrets.Count -eq 5 -and $state.settings.Timestamp -ceq '2026-12-22T11:00:00Z') 'Identical redeploy changed secrets or custom settings.'
+    $state.settings.APPLICATIONINSIGHTS_CONNECTION_STRING = 'external-connection'
+    $mutations = $state.mutations
+    Expect-Failure { & $deploy @update -ApproveDeployment } 'Existing Application Insights settings differ'
+    Assert ($state.mutations -eq $mutations -and $state.settings.APPLICATIONINSIGHTS_CONNECTION_STRING -eq 'external-connection') 'Custom monitoring must not be overwritten.'
+    $state.settings.APPLICATIONINSIGHTS_CONNECTION_STRING = $insights.properties.ConnectionString
+    $state.settings.APPLICATIONINSIGHTS_AUTHENTICATION_STRING = 'Authorization=Other'
+    Expect-Failure { & $deploy @update -ApproveDeployment } 'Existing Application Insights settings differ'
+    Assert ($state.mutations -eq $mutations) 'Custom monitoring authentication must not be overwritten.'
+    $state.settings.APPLICATIONINSIGHTS_AUTHENTICATION_STRING = 'Authorization=AAD'
+    $insights.properties.DisableLocalAuth = $false
+    Expect-Failure { & $deploy @update -ApproveDeployment } 'Unexpected Application Insights configuration'
+    Assert ($state.mutations -eq $mutations) 'Unexpected monitoring configuration must block writes.'
+    $insights.properties.DisableLocalAuth = $true
+    $state.settings.Remove('APPLICATIONINSIGHTS_CONNECTION_STRING')
+    $state.settings.Remove('APPLICATIONINSIGHTS_AUTHENTICATION_STRING')
+    $state.sites.Remove($workspacePath)
+    $state.sites.Remove($insightsPath)
+    $state.sites.Remove($metricsRolePath)
+    $state.resolved = 0
+    $null = & $deploy @update -ApproveDeployment 6>$null
+    Assert ($state.sites.ContainsKey($workspacePath) -and $state.sites.ContainsKey($insightsPath) -and
+        $state.settings.APPLICATIONINSIGHTS_CONNECTION_STRING -eq $state.sites[$insightsPath].properties.ConnectionString -and
+        $state.settings.APPLICATIONINSIGHTS_AUTHENTICATION_STRING -eq 'Authorization=AAD' -and
+        @($state.sites.Keys | Where-Object { $_ -like "$insightsPath/providers/Microsoft.Authorization/roleAssignments/*" }).Count -eq 1 -and
+        [object]::ReferenceEquals($site, $state.sites[($state.sites.Keys -like '*/sites/test-epp')[0]])) 'Legacy deployment must gain monitoring without replacing the app.'
     $planPath = @($state.sites.Keys | Where-Object { $_ -match '/serverfarms/test-epp-y1$' })[0]
     $state.sites.Remove($planPath)
     $writes = $state.writes
@@ -211,10 +366,10 @@ try {
     $writes = $state.writes
     Expect-Failure { & $deploy @update -ApproveDeployment } 'mismatched'
     Assert ($state.writes -eq $writes) 'Mismatched resource must block all writes.'
-    foreach ($failure in '/storageAccounts/[^/]+$', '/vaults/[^/]+$', '/serverfarms/test-epp-y1$', '/sites/test-epp$') {
+    foreach ($failure in '/workspaces/[^/]+$', '/components/[^/]+$', '/storageAccounts/[^/]+$', '/vaults/[^/]+$', '/serverfarms/test-epp-y1$', '/sites/test-epp$') {
         Reset-State
         $state.failPattern = $failure
-        Expect-Failure { & $deploy @parameters -ApproveDeployment } 'HTTP 409'
+        Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Azure CLI failed'
         $retained = $state.sites.Clone()
         $state.failPattern = ''
         $output = & $deploy @parameters -ApproveDeployment *>&1 | Out-String
@@ -222,15 +377,27 @@ try {
         foreach ($path in $retained.Keys) {
             Assert ([object]::ReferenceEquals($retained[$path], $state.sites[$path])) 'Recovery replaced an existing resource or role assignment.'
         }
-        Assert (($state.sites.Keys -like '*/roleAssignments/*').Count -eq 3) 'Recovery duplicated or omitted role grants.'
+        Assert (($state.sites.Keys -like '*/roleAssignments/*').Count -eq 4) 'Recovery duplicated or omitted role grants.'
         Assert ($state.ingress -join ',' -eq 'Disabled,Enabled') 'Recovery opened ingress before verification.'
         $count = $state.sites.Count; $state.resolved = 0; $state.uploaded = $false
         $null = & $deploy @parameters -ApproveDeployment 6>$null
         Assert ($state.uploaded -and $state.sites.Count -eq $count -and $state.secrets.Count -eq 4) 'Recovered deployment was not idempotent.'
     }
+    foreach ($role in 'site', '4633458b-17de-408a-b874-0445c86b69e6', 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b', '3913510d-42f4-4e42-8a64-420c390055eb') {
+        Reset-State
+        if ($role -eq 'site') { $state.failAfterSite = $true } else { $state.failRole = $role }
+        Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Azure CLI failed'
+        $sitePath = @($state.sites.Keys | Where-Object { $_ -match '/sites/test-epp$' })[0]
+        $partialSite = $state.sites[$sitePath]
+        Assert ($partialSite -and $partialSite.properties.publicNetworkAccess -eq 'Disabled' -and !$state.uploaded) 'Role failure must leave the new app closed.'
+        $state.failRole = ''; $state.failAfterSite = $false
+        $null = & $deploy @parameters -ApproveDeployment 6>$null
+        Assert ([object]::ReferenceEquals($partialSite, $state.sites[$sitePath]) -and $state.uploaded -and
+            ($state.sites.Keys -like '*/roleAssignments/*').Count -eq 4) 'Retry must finish role grants without replacing the app.'
+    }
     Reset-State
     $state.failPattern = '/serverfarms/test-epp-y1$'
-    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'HTTP 409'
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Azure CLI failed'
     $state.failPattern = ''
     $storage = $state.sites[@($state.sites.Keys | Where-Object { $_ -match '/storageAccounts/[^/]+$' })[0]]
     $deployment = $storage.tags.deployment
@@ -242,6 +409,10 @@ try {
     $storage.properties.allowSharedKeyAccess = $false
     Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Unexpected Key Vault, Windows Consumption'
     Assert ($state.writes -eq $writes) 'Recovery wrote resources before configuration validation.'
+    Reset-State
+    $state.insightsMissingConnection = $true
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'missing connection string'
+    Assert (!$state.uploaded -and !$state.synced) 'Missing monitoring connection must block publishing.'
     Reset-State
     $state.resolvedVersion = 'b' * 32
     Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Unresolved version'
