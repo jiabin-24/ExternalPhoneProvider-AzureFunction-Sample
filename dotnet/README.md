@@ -5,7 +5,7 @@
 **全球版 Azure**：准备环境 → 本地构建 → 打包 → 部署 Azure → 配置凭据 → 评估 → 实时短信验证。
 命令使用 **PowerShell 7+**。除“本地运行”外，均在仓库根目录执行。
 
-> 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程、Linux x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
+> 当前 [Program.cs](Program.cs) 注册阿里云直连和可选的阿里云转发适配器。本文默认部署直连模式；跨云 Python 转发模式及额外身份授权步骤见 [阿里云短信转发服务](../aliyun-sms-relay/README.md)。本文部署的是 Azure Functions v4、.NET 11 隔离工作进程；全球版使用 Linux x64，世纪互联使用 Windows x64，每个 Function App 使用一个提供商。不要直接选择 Infobip、Soprano 或 Telesign 来部署当前 .NET 包；也不要为此终结点启用语音路由。
 
 ## 1. 准备环境和权限
 
@@ -86,7 +86,9 @@ try {
 
 ### 世纪互联直连（独立部署入口）
 
-`aliyun-21v` 使用 **Flex Consumption（FC1）**。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动打包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。
+`aliyun-21v` 使用 **Windows Consumption（Y1 / Dynamic）**，不依赖 Flex Consumption。先登录全球版 Azure 执行身份配置脚本，再切换世纪互联登录并执行部署脚本。全球版阶段不部署 Azure 资源；世纪互联阶段自动生成 Windows x64 包，无需手动定义编译符号或配置 Easy Auth。只执行本节，不要用全球版 ZIP 覆盖。Consumption 按使用量计费，可能有冷启动；存储和 Key Vault 另计费用。
+
+脚本自动创建 Azure Files 内容共享，其连接字符串作为版本化机密存入 Key Vault，不写入 CLI 参数或明文应用设置。Azure Files 要求存储账号启用共享密钥；函数宿主存储仍使用托管身份。部署账号还需有存储账号 `listKeys` 权限。脚本在创建资源前读取世纪互联目标区域的 Windows 运行时能力，兼容 API 返回的 `11.0` 和 `v11.0` 版本格式；若不支持 .NET 11 隔离进程，会明确停止，不会自动降级运行时。
 
 **重复部署**：按第 2～6 步重新执行，保留本机全球版配置文件，沿用原订阅、资源组、区域和 Function App 名称。全球版阶段复用已有应用、证书、角色和授权；私钥自动读取，只需重新输入 AccessKey。部署脚本复用原资源和 URL，重新发布代码，更新配置，仅为变化的密钥创建新版本。更新期间服务会短暂中断；发布或验证失败后，检查公网访问状态，修复后重新执行。
 
@@ -96,7 +98,7 @@ try {
 - 全球版：身份配置账号需有创建和管理应用、应用角色授权权限，通常需要激活 Privileged Role Administrator；订阅 Owner 不等于 Entra 管理员。应用、加密证书和私钥由脚本自动创建，无需手动准备。
 - 两阶段在同一台 Windows 电脑、同一 Windows 用户下执行。私钥使用 Windows DPAPI 加密保存在仓库外的 `$HOME\.azure-epp\aliyun-21v-global.json`，不会写入日志或明文 PEM 文件。保留此文件以便重试和更新，不要提交到 Git；切换 Azure 登录不会改变其解密权限。
 - 首次部署：确认世纪互联订阅已注册 `Microsoft.Web`、`Microsoft.Storage`、`Microsoft.KeyVault`，且有创建资源和分配角色的权限。使用新资源组和唯一的 Function App 名称。
-- 更新部署：确认有 Function App 发布和配置权限、原 Key Vault 的机密读写权限。仅支持本脚本创建的完整 FC1 部署；资源缺失或部署标签不匹配时会停止。
+- 更新部署：确认有 Function App 发布和配置权限、原 Key Vault 的机密读写权限。仅支持本脚本创建的完整 Windows Consumption 部署；资源缺失或部署标签不匹配时会停止，不会把已有 FC1/Linux 资源原地转换为 Windows。如果之前在 FC1 能力预检处失败且尚未创建资源，可直接重跑世纪互联阶段；全球版应用、证书和本机配置无需重新创建。
 
 **2. 登录全球版 Azure 并执行身份配置**
 
@@ -138,7 +140,7 @@ if ($LASTEXITCODE) { throw '选择订阅失败' }
 $china = @{
     SubscriptionId = $subscription
     ResourceGroupName = 'rg-entra-sms'
-    Location = 'chinaeast2'  # 仅为示例；区域不支持 FC1 或 .NET 11 隔离进程时，脚本会在创建资源前停止
+    Location = 'chinaeast2'  # 仅为示例；区域不支持 Windows Consumption 或 .NET 11 隔离进程时，脚本会在创建资源前停止
     FunctionAppName = '<唯一的 Function App 名称>' # exp: entra-sms-app
     AliyunAccessKeyId = Read-Host 'Aliyun RAM AccessKey ID' -AsSecureString
     AliyunAccessKeySecret = Read-Host 'Aliyun RAM AccessKey Secret' -AsSecureString
@@ -172,7 +174,9 @@ try {
 .\package-dotnet.ps1 -OutputPath .\artifacts\dotnet\released-package.zip
 ```
 
-预期输出 ZIP 的完整路径和大小。该包为框架依赖的 .NET 11 Linux x64 发布包，根目录包含 `host.json`、`dotnet.dll`、`dotnet.runtimeconfig.json`、`worker.config.json`、`extensions.json` 和 `.azurefunctions`。函数元数据生成在程序集内，`worker.config.json` 中的 `workerIndexing` 为 `true`。不要直接压缩源码目录；若目标 ZIP 已存在，指定另一个输出文件名。
+预期输出 ZIP 的完整路径和大小。该包为框架依赖的 .NET 11 Linux x64 发布包。函数元数据生成在程序集内，`worker.config.json` 中的 `workerIndexing` 为 `true`。不要直接压缩源码目录；若目标 ZIP 已存在，指定另一个输出文件名。
+
+世纪互联使用同一个脚本的 `-China` 模式，生成 Windows x64 包并包含 `aliyun-21v.json` 标记：`.\package-dotnet.ps1 -China`。世纪互联部署会自动调用，无需另行打包。
 
 ## 4. 部署到 Azure
 

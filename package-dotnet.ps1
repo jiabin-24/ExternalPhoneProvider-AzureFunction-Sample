@@ -11,10 +11,11 @@ $archive = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 if (Test-Path -LiteralPath $archive) { [IO.File]::Delete($archive) }
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('epp-dotnet-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $temporary 'app'
+$runtime = if ($China) { 'win-x64' } else { 'linux-x64' }
 
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    dotnet publish (Join-Path $source 'dotnet.csproj') --configuration Release --runtime linux-x64 `
+    dotnet publish (Join-Path $source 'dotnet.csproj') --configuration Release --runtime $runtime `
         --self-contained false -p:UseAppHost=false "-p:AliyunChina=$($China.IsPresent)" --output $stage --nologo
     if ($LASTEXITCODE -ne 0) { throw '.NET publish failed.' }
     foreach ($name in @('host.json', 'dotnet.dll', 'dotnet.runtimeconfig.json', 'worker.config.json', 'extensions.json', '.azurefunctions')) {
@@ -27,7 +28,7 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
     New-Item -ItemType Directory -Path (Split-Path $archive) -Force | Out-Null
     [IO.File]::Move($zip, $archive)
-    Write-Host 'Framework-dependent .NET 11 Linux x64 ZIP created.'
+    Write-Host "Framework-dependent .NET 11 $runtime ZIP created."
     Get-Item -LiteralPath $archive | Select-Object FullName, Length
 } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }

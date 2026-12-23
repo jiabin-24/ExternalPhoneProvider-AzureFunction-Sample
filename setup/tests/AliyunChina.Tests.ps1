@@ -14,11 +14,13 @@ $parameters = @{
 }
 $rsa.Dispose()
 $tenant = [guid]::NewGuid().ToString()
+$operatorId = [guid]::NewGuid().ToString()
 function Reset-State {
     $script:state = @{
-        region = 'China East 2'; publishError = $false; cloud = 'AzureChinaCloud'; version = '11.0'; probe = 401; exists = $false; writes = 0
+        region = 'China East 2'; publishError = $false; cloud = 'AzureChinaCloud'; version = 'v11.0'; probe = 401; exists = $false; writes = 0
         sites = @{}; settings = @{}; ingress = @(); uploaded = $false; synced = $false; resolved = 0
         cli = @(); secrets = @(); vault = @{}; omitMarker = $false; resolvedVersion = $null
+        deprecated = $false; worker = 'dotnet-isolated'; extension = '~4'; storageKey = 'fake-storage-key'; failPattern = ''
     }
 }
 function Assert($Value, $Message) { if (!$Value) { throw $Message } }
@@ -35,15 +37,17 @@ function az {
     $state.cli += ($args -join ' ')
     switch ($args[1]) {
         'show' { @{ environmentName = $state.cloud; id = $parameters.SubscriptionId; tenantId = $tenant; user = @{ type = 'user' } } | ConvertTo-Json }
-        'list-flexconsumption-locations' { @{ name = $state.region } | ConvertTo-Json }
-        'list-flexconsumption-runtimes' { @{ version = $state.version } | ConvertTo-Json }
+        'list-consumption-locations' {
+            Assert ($args -notcontains '--linux-workers-enabled') 'Consumption preflight must target Windows.'
+            @{ name = $state.region } | ConvertTo-Json
+        }
         'deployment' {
             Assert ($args[3] -eq 'config-zip' -and (Test-Path -LiteralPath $args[($args.IndexOf('--src') + 1)])) 'Missing deployment ZIP.'
             if ($state.publishError) { $script:LASTEXITCODE = 1; return }
             $state.uploaded = $true
             '{}'
         }
-        'signed-in-user' { @{ id = [guid]::NewGuid() } | ConvertTo-Json }
+        'signed-in-user' { @{ id = $operatorId } | ConvertTo-Json }
         'get-access-token' { @{ subscription = $parameters.SubscriptionId; tenant = $tenant; accessToken = 'fake-token' } | ConvertTo-Json }
         default { throw 'Unexpected az operation.' }
     }
@@ -58,10 +62,21 @@ function Invoke-WebRequest {
     }
     Assert ($Token -is [securestring]) 'Expected in-memory Azure authorization.'
     $path = $Uri.AbsolutePath
+    if ($path.EndsWith('/functionAppStacks')) {
+        Assert ($Uri.Query -match 'stackOsType=Windows') 'Expected regional Windows runtime query.'
+        return Reply @{ value = @(@{ properties = @{ majorVersions = @(@{ minorVersions = @(@{ stackSettings = @{
+            windowsRuntimeSettings = @{ runtimeVersion = $state.version; isDeprecated = $state.deprecated
+                appSettingsDictionary = @{ FUNCTIONS_WORKER_RUNTIME = $state.worker }
+                supportedFunctionsExtensionVersions = @($state.extension) }
+        } }) }) } }) }
+    }
     if ($path.EndsWith('/checknameavailability')) { return Reply @{ nameAvailable = $true } }
     if ($Method -ne 'GET') { $state.writes++ }
     if ($Uri.Host.EndsWith('.vault.azure.cn')) {
-        if ($Method -eq 'GET') { return Reply $state.vault[$path] }
+        if ($Method -eq 'GET') {
+            if (!$state.vault.ContainsKey($path)) { return Reply @{} 404 }
+            return Reply $state.vault[$path]
+        }
         $value = ($Body | ConvertFrom-Json).value
         $state.secrets += $value
         $version = if ($state.vault.ContainsKey($path)) { 'c' * 32 } else { 'a' * 32 }
@@ -70,8 +85,17 @@ function Invoke-WebRequest {
     }
     Assert ($Body -notmatch 'fake-identity|fake-secret|PRIVATE KEY') 'Secret sent outside Key Vault.'
     Assert ($Uri.Host -eq 'management.chinacloudapi.cn') 'Unexpected ARM host.'
+    if ($Method -eq 'PUT' -and $state.failPattern -and $path -match $state.failPattern) { return Reply @{} 409 }
+    if ($Method -eq 'GET' -and $path.EndsWith('/roleAssignments')) {
+        $scope = $path.Substring(0, $path.Length - '/providers/Microsoft.Authorization/roleAssignments'.Length)
+        return Reply @{ value = @($state.sites.Values | Where-Object { $_.properties.scope -eq $scope }) }
+    }
     if ($path.EndsWith('/config/appsettings')) { $state.settings = ($Body | ConvertFrom-Json -AsHashtable -DateKind String).properties; return Reply @{} }
     if ($path.EndsWith('/config/appsettings/list')) { return Reply @{ properties = $state.settings } }
+    if ($path.EndsWith('/config/web')) {
+        return Reply @{ properties = $state.sites[$path.Substring(0, $path.Length - '/config/web'.Length)].properties.siteConfig }
+    }
+    if ($path.EndsWith('/listKeys')) { return Reply @{ keys = @(@{ value = $state.storageKey }) } }
     if ($path.EndsWith('/refresh')) { return Reply @{} }
     if ($path -match '/configreferences/appsettings/(.+)$') {
         $state.resolved++
@@ -85,10 +109,13 @@ function Invoke-WebRequest {
         return Reply @{} 404
     }
     $data = $Body | ConvertFrom-Json -AsHashtable
+    if ($path -match '/providers/Microsoft.Authorization/roleAssignments/') {
+        $data.properties.scope = $path.Substring(0, $path.LastIndexOf('/providers/Microsoft.Authorization/roleAssignments/'))
+    }
     if ($path.EndsWith('/sites/test-epp')) {
         $state.ingress += $data.properties.publicNetworkAccess
         if ($Method -eq 'PATCH') {
-            if ($data.properties.publicNetworkAccess -eq 'Enabled') { Assert ($state.resolved -eq 3) 'Ingress opened before secret checks.' }
+            if ($data.properties.publicNetworkAccess -eq 'Enabled') { Assert ($state.resolved -eq 4) 'Ingress opened before secret checks.' }
             $state.sites[$path].properties.publicNetworkAccess = $data.properties.publicNetworkAccess
             return Reply @{}
         }
@@ -121,20 +148,37 @@ try {
     $state.cloud = 'AzureChinaCloud'; $state.exists = $true
     Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Not a managed'
     $state.exists = $false; $state.region = 'China North'
-    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'FC1 unavailable'
-    $state.region = 'China East 2'; $state.version = '10.0'
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Windows Consumption Y1 unavailable'
+    $state.region = 'China East 2'; $state.version = 'v10.0'
     Expect-Failure { & $deploy @parameters -ApproveDeployment } '11 isolated'
     $state.version = '11.0'; $state.omitMarker = $true
     Expect-Failure { & $deploy @parameters -ApproveDeployment } 'aliyun-21v.json'
+    $state.version = 'v11.0'
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'aliyun-21v.json'
     Assert ($state.writes -eq 0) 'Preflight failure wrote cloud resources.'
+    foreach ($property in 'deprecated', 'worker', 'extension') {
+        Reset-State
+        $state[$property] = switch ($property) { deprecated { $true } worker { 'dotnet' } extension { '~3' } }
+        Expect-Failure { & $deploy @parameters -ApproveDeployment } '11 isolated unavailable'
+        Assert ($state.writes -eq 0) 'Unsupported Windows runtime wrote cloud resources.'
+    }
     Reset-State
     $output = & $deploy @parameters -ApproveDeployment *>&1 | Out-String
     $plan = $state.sites[($state.sites.Keys -like '*/serverfarms/*')[0]]
-    Assert ($plan.sku.tier -eq 'FlexConsumption' -and $state.uploaded -and $state.synced) 'Expected FC1 ZIP publishing and indexing.'
-    Assert (!$state.settings.ContainsKey('WEBSITE_RUN_FROM_PACKAGE') -and !$state.settings.ContainsKey('FUNCTIONS_WORKER_RUNTIME')) 'Incompatible Flex settings.'
+    Assert ($plan.sku.name -eq 'Y1' -and $plan.sku.tier -eq 'Dynamic' -and !$plan.properties.reserved -and
+        $state.uploaded -and $state.synced) 'Expected Windows Consumption ZIP publishing and indexing.'
+    $site = $state.sites[($state.sites.Keys -like '*/sites/test-epp')[0]]
+    Assert ($site.kind -eq 'functionapp' -and !$site.properties.ContainsKey('functionAppConfig') -and
+        $site.properties.siteConfig.netFrameworkVersion -eq 'v11.0' -and !$site.properties.siteConfig.use32BitWorkerProcess) 'Expected Windows x64 site without Flex configuration.'
+    Assert ($state.settings.WEBSITE_RUN_FROM_PACKAGE -eq '1' -and $state.settings.FUNCTIONS_WORKER_RUNTIME -eq 'dotnet-isolated' -and
+        $state.settings.FUNCTIONS_EXTENSION_VERSION -eq '~4') 'Missing Windows runtime/package settings.'
+    Assert ($state.settings.WEBSITE_CONTENTSHARE -eq 'test-epp' -and $state.settings.WEBSITE_SKIP_CONTENTSHARE_VALIDATION -eq '1' -and
+        ($state.sites.Keys -like '*/fileServices/default/shares/test-epp').Count -eq 1) 'Content share must be created before mounting Key Vault-referenced storage.'
+    Assert ($state.settings.WEBSITE_CONTENTAZUREFILECONNECTIONSTRING -match '^@Microsoft.KeyVault\(SecretUri=https://.+\.vault\.azure\.cn/secrets/website-contentazurefileconnectionstring/[a-f0-9]{32}\)$') 'Content connection string must be a versioned Key Vault reference.'
     Assert ($state.ingress -join ',' -eq 'Disabled,Enabled') 'Unexpected ingress sequence.'
-    Assert ($state.secrets.Count -eq 3 -and $state.secrets -contains 'fake-secret') 'Missing secrets.'
-    Assert ((($state.cli -join ' ') + $output) -notmatch 'fake-identity|fake-secret|PRIVATE KEY|fake-token') 'Secret in CLI or logs.'
+    Assert ($state.secrets.Count -eq 4 -and $state.secrets -contains 'fake-secret' -and
+        ($state.secrets -match 'AccountKey=fake-storage-key;EndpointSuffix=core.chinacloudapi.cn').Count -eq 1) 'Missing secrets.'
+    Assert ((($state.cli -join ' ') + $output) -notmatch 'fake-identity|fake-secret|PRIVATE KEY|fake-token|fake-storage-key') 'Secret in CLI or logs.'
     Assert ($state.settings.EPP_GLOBAL_AUDIENCE -ceq $parameters.GlobalAudience -and $state.settings.EPP_PROVIDER_NAME -ceq 'aliyun-21v') 'Wrong trust settings.'
     Assert ($state.settings.EPP_DECRYPTION_KEY_PEM -match '\.vault\.azure\.cn/secrets/epp-decryption-key-pem/[a-f0-9]{32}\)$') 'Unversioned secret.'
     $count = $state.sites.Count
@@ -146,16 +190,58 @@ try {
     $output = & $deploy @update -ApproveDeployment *>&1 | Out-String
     Assert ($state.sites.Count -eq $count -and $state.uploaded -and $state.synced) 'Update must republish without creating resources or grants.'
     Assert ($state.settings.CUSTOM_SETTING -eq 'preserve' -and $state.settings.ALIYUN_SMS_TEMPLATE_CODE -eq 'updated') 'Settings merge failed.'
-    Assert ($state.secrets.Count -eq 4 -and $state.settings.ALIBABA_CLOUD_ACCESS_KEY_SECRET.EndsWith('/' + ('c' * 32) + ')')) 'Only the changed credential should rotate.'
+    Assert ($state.secrets.Count -eq 5 -and $state.settings.ALIBABA_CLOUD_ACCESS_KEY_SECRET.EndsWith('/' + ('c' * 32) + ')')) 'Only the changed credential should rotate.'
     Assert ($output -notmatch 'rotated-secret|PRIVATE KEY' -and ($state.ingress -join ',') -eq 'Disabled,Enabled,Disabled,Enabled') 'Unsafe update.'
     $state.resolved = 0; $state.uploaded = $false
     $state.settings.Timestamp = '2026-12-22T11:00:00Z'
     $null = & $deploy @update -ApproveDeployment 6>$null
-    Assert ($state.uploaded -and $state.secrets.Count -eq 4 -and $state.settings.Timestamp -ceq '2026-12-22T11:00:00Z') 'Identical redeploy changed secrets or custom settings.'
+    Assert ($state.uploaded -and $state.secrets.Count -eq 5 -and $state.settings.Timestamp -ceq '2026-12-22T11:00:00Z') 'Identical redeploy changed secrets or custom settings.'
+    $planPath = @($state.sites.Keys | Where-Object { $_ -match '/serverfarms/test-epp-y1$' })[0]
+    $state.sites.Remove($planPath)
+    $writes = $state.writes
+    Expect-Failure { & $deploy @update -ApproveDeployment } 'automatic recovery is only supported before Function App creation'
+    Assert ($state.writes -eq $writes) 'Recovery must not recreate dependencies of an existing Function App.'
+    $state.sites[$planPath] = $plan
+    $plan.sku.name = 'FC1'
+    $writes = $state.writes
+    Expect-Failure { & $deploy @update -ApproveDeployment } 'Unexpected Key Vault, Windows Consumption'
+    Assert ($state.writes -eq $writes) 'Must not convert an existing Flex plan.'
+    $plan.sku.name = 'Y1'
     $plan.tags.deployment = 'foreign'
     $writes = $state.writes
     Expect-Failure { & $deploy @update -ApproveDeployment } 'mismatched'
     Assert ($state.writes -eq $writes) 'Mismatched resource must block all writes.'
+    foreach ($failure in '/storageAccounts/[^/]+$', '/vaults/[^/]+$', '/serverfarms/test-epp-y1$', '/sites/test-epp$') {
+        Reset-State
+        $state.failPattern = $failure
+        Expect-Failure { & $deploy @parameters -ApproveDeployment } 'HTTP 409'
+        $retained = $state.sites.Clone()
+        $state.failPattern = ''
+        $output = & $deploy @parameters -ApproveDeployment *>&1 | Out-String
+        Assert ($output -match 'Resuming' -and $state.uploaded -and $state.synced) 'Partial deployment did not resume and publish.'
+        foreach ($path in $retained.Keys) {
+            Assert ([object]::ReferenceEquals($retained[$path], $state.sites[$path])) 'Recovery replaced an existing resource or role assignment.'
+        }
+        Assert (($state.sites.Keys -like '*/roleAssignments/*').Count -eq 3) 'Recovery duplicated or omitted role grants.'
+        Assert ($state.ingress -join ',' -eq 'Disabled,Enabled') 'Recovery opened ingress before verification.'
+        $count = $state.sites.Count; $state.resolved = 0; $state.uploaded = $false
+        $null = & $deploy @parameters -ApproveDeployment 6>$null
+        Assert ($state.uploaded -and $state.sites.Count -eq $count -and $state.secrets.Count -eq 4) 'Recovered deployment was not idempotent.'
+    }
+    Reset-State
+    $state.failPattern = '/serverfarms/test-epp-y1$'
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'HTTP 409'
+    $state.failPattern = ''
+    $storage = $state.sites[@($state.sites.Keys | Where-Object { $_ -match '/storageAccounts/[^/]+$' })[0]]
+    $deployment = $storage.tags.deployment
+    $storage.tags.deployment = 'foreign'
+    $writes = $state.writes
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'mismatched'
+    Assert ($state.writes -eq $writes) 'Recovery wrote resources before ownership validation.'
+    $storage.tags.deployment = $deployment
+    $storage.properties.allowSharedKeyAccess = $false
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Unexpected Key Vault, Windows Consumption'
+    Assert ($state.writes -eq $writes) 'Recovery wrote resources before configuration validation.'
     Reset-State
     $state.resolvedVersion = 'b' * 32
     Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Unresolved version'
@@ -173,5 +259,31 @@ try {
     Assert ($state.settings.EPP_GLOBAL_AUDIENCE -ceq 'api://example.com/test/' -and
         $state.settings.EPP_PROVIDER_SMS_ENDPOINT -ceq 'https://dypnsapi.aliyuncs.com/') 'Incorrect v1 or verification configuration.'
     Assert ($state.ingress -join ',' -eq 'Disabled,Enabled,Disabled') 'Probe failure left ingress open.'
+    Reset-State
+    $parameters.GlobalTokenVersion = '2'; $parameters.GlobalAudience = [guid]::NewGuid().ToString()
+    $state.storageKey = ''
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Missing Azure Files storage key'
+    Assert ($state.ingress -join ',' -eq 'Disabled' -and !$state.uploaded) 'Missing storage key must block publishing.'
+
+    Copy-Item (Join-Path $PSScriptRoot '..\..\package-dotnet.ps1') (Join-Path $folder 'package-dotnet.ps1') -Force
+    function dotnet {
+        $script:LASTEXITCODE = 0
+        $state.publishArguments = @($args)
+        $stage = $args[($args.IndexOf('--output') + 1)]
+        foreach ($name in 'host.json', 'dotnet.dll', 'dotnet.runtimeconfig.json', 'worker.config.json', 'extensions.json') {
+            Set-Content -LiteralPath (Join-Path $stage $name) -Value '{}'
+        }
+        $null = New-Item -ItemType Directory -Path (Join-Path $stage '.azurefunctions')
+    }
+    foreach ($china in $false, $true) {
+        $zip = Join-Path $folder "package-$china.zip"
+        $null = & (Join-Path $folder 'package-dotnet.ps1') -China:$china -OutputPath $zip
+        $publishArguments = $state.publishArguments
+        Assert ($publishArguments[($publishArguments.IndexOf('--runtime') + 1)] -eq $(if ($china) { 'win-x64' } else { 'linux-x64' }) -and
+            $publishArguments -contains "-p:AliyunChina=$china") "Package runtime or China compilation flag mismatch: $($publishArguments -join ' ')"
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try { Assert (($null -ne $archive.GetEntry('aliyun-21v.json')) -eq $china) 'Wrong China package marker.' }
+        finally { $archive.Dispose() }
+    }
     Write-Host 'Aliyun China deployment tests passed.'
 } finally { if (Test-Path $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
