@@ -2424,7 +2424,7 @@ function Save-EppChinaGlobalState {
 }
 
 function Read-EppChinaGlobalState {
-    param([string] $Path, [switch] $AllowPending)
+    param([string] $Path, [switch] $AllowPending, [switch] $AllowExpired)
 
     if (-not $IsWindows) { throw 'Automatic China key handoff requires Windows DPAPI and the same Windows user for both phases.' }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Global configuration is missing. Run -ConfigureGlobal in AzureCloud first.' }
@@ -2437,12 +2437,12 @@ function Read-EppChinaGlobalState {
     if ($state.tokenVersion -notin @('1', '2') -or -not $state.identifierUri -or -not $state.certificate -or -not $state.privateKey) {
         throw 'Global configuration has incomplete certificate or audience metadata.'
     }
-    Assert-EppChinaKeyMaterial -State $state
+    Assert-EppChinaKeyMaterial -State $state -AllowExpired:$AllowExpired
     return $state
 }
 
 function Assert-EppChinaKeyMaterial {
-    param([hashtable] $State)
+    param([hashtable] $State, [switch] $AllowExpired)
 
     $secret = $null; $certificate = $null; $private = $null; $public = $null
     try {
@@ -2453,12 +2453,34 @@ function Assert-EppChinaKeyMaterial {
         $public = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
         if (-not $public -or $private.KeySize -lt 2048 -or -not $private.ExportParameters($true).D -or
             $certificate.NotBefore.ToUniversalTime() -gt [datetime]::UtcNow -or
-            $certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow.AddDays(30) -or
+            (-not $AllowExpired -and $certificate.NotAfter.ToUniversalTime() -le [datetime]::UtcNow.AddDays(30)) -or
             [Convert]::ToBase64String($private.ExportSubjectPublicKeyInfo()) -cne [Convert]::ToBase64String($public.ExportSubjectPublicKeyInfo())) {
             throw 'Global certificate is expired, near expiry, or does not match its RSA private key.'
         }
     } finally {
         foreach ($item in @($secret, $certificate, $private, $public)) { if ($item) { $item.Dispose() } }
+    }
+}
+
+function New-EppChinaKeyMaterial {
+    $rsa = [Security.Cryptography.RSA]::Create(2048)
+    $certificate = $null; $secret = $null
+    try {
+        $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+            $script:EppCertificateSubject, $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256,
+            [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+            [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyEncipherment -bor
+            [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DataEncipherment, $true))
+        $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddMonths(12))
+        $secret = ConvertTo-SecureString $rsa.ExportPkcs8PrivateKeyPem() -AsPlainText -Force
+        return @{
+            keyId = [guid]::NewGuid().ToString()
+            certificate = [Convert]::ToBase64String($certificate.RawData)
+            privateKey = ConvertFrom-SecureString $secret -ErrorAction Stop
+        }
+    } finally {
+        foreach ($item in @($rsa, $certificate, $secret)) { if ($item) { $item.Dispose() } }
     }
 }
 
@@ -2475,10 +2497,24 @@ function Read-EppChinaGlobalConfiguration {
     }
 }
 
+function Complete-EppChinaCertificateRotation {
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][string] $KeyId)
+
+    $state = Read-EppChinaGlobalState -Path $Path
+    if ($state.keyId -ne (ConvertTo-EppGuid $KeyId)) {
+        throw 'The global configuration changed during China deployment. Inspect both deployments before retrying.'
+    }
+    if ($state['rotation'] -and $state.rotation.phase -eq 'awaiting-china') {
+        $state.rotation.phase = 'completed'
+        Save-EppChinaGlobalState -Path $Path -State $state
+    }
+}
+
 function Invoke-EppChinaGlobalSetup {
     param(
         [Parameter(Mandatory)][string] $TenantId, [string] $ApplicationId,
-        [Parameter(Mandatory)][string] $ConfigurationPath
+        [Parameter(Mandatory)][string] $ConfigurationPath,
+        [ValidateSet('Reuse', 'Replace')][string] $CertificateAction = 'Reuse'
     )
 
     $inputs = @{
@@ -2488,7 +2524,9 @@ function Invoke-EppChinaGlobalSetup {
     Assert-EppCliDirectoryContext -Inputs $inputs
     if (-not $IsWindows) { throw 'Automatic China key handoff requires Windows DPAPI and the same Windows user for both phases.' }
     $ConfigurationPath = [IO.Path]::GetFullPath($ConfigurationPath)
-    $state = if (Test-Path -LiteralPath $ConfigurationPath) { Read-EppChinaGlobalState -Path $ConfigurationPath -AllowPending }
+    $state = if (Test-Path -LiteralPath $ConfigurationPath) {
+        Read-EppChinaGlobalState -Path $ConfigurationPath -AllowPending -AllowExpired:($CertificateAction -eq 'Replace')
+    }
     if ($state) {
         if ($state.tenantId -ne $inputs.TenantId -or ($ApplicationId -and $state.applicationId -ne (ConvertTo-EppGuid $ApplicationId))) {
             throw 'The saved global configuration belongs to a different tenant or application. Use a separate -GlobalConfigurationPath.'
@@ -2510,38 +2548,26 @@ function Invoke-EppChinaGlobalSetup {
         }
     }
     if (-not $state) {
-        New-Item -ItemType Directory -Path (Split-Path -Parent $ConfigurationPath) -Force | Out-Null
-        $rsa = [Security.Cryptography.RSA]::Create(2048)
-        $certificate = $null; $secret = $null
-        try {
-            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
-                $script:EppCertificateSubject, $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256,
-                [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-            $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
-                [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyEncipherment -bor
-                [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DataEncipherment, $true))
-            $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddMonths(12))
-            $secret = ConvertTo-SecureString $rsa.ExportPkcs8PrivateKeyPem() -AsPlainText -Force
-            $protectedKey = ConvertFrom-SecureString $secret -ErrorAction Stop
-            if (-not $application) {
-                $application = New-EppApplication -Inputs $inputs -DisplayName 'EPP Aliyun China'
-                $inputs.ApplicationId = $application.AppId
-                Write-Host "Created dedicated global application: $($application.AppId)"
-                $inputs.NewApplicationDisplayName = $application.DisplayName
-            }
-            $version = if ($application.Api.RequestedAccessTokenVersion -eq 2 -or $inputs['NewApplicationDisplayName']) { '2' } else { '1' }
-            $uris = @($application.IdentifierUris | Where-Object { $_ })
-            if ($version -eq '1' -and $uris.Count -gt 1) { throw 'An existing v1 application has ambiguous identifier URIs. Omit -ApplicationId to create a dedicated v2 application.' }
-            $state = @{
-                schemaVersion = 1; status = 'pending'; tenantId = $inputs.TenantId; applicationId = $inputs.ApplicationId
-                tokenVersion = $version; identifierUri = if ($version -eq '1' -and $uris.Count) { $uris[0] } else { "api://$($inputs.ApplicationId)" }
-                keyId = [guid]::NewGuid().ToString(); certificate = [Convert]::ToBase64String($certificate.RawData)
-                privateKey = $protectedKey
-            }
-            Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
-        } finally {
-            foreach ($item in @($rsa, $certificate, $secret)) { if ($item) { $item.Dispose() } }
+        if ($CertificateAction -eq 'Replace') {
+            throw 'Replace requires the existing protected global configuration. Do not delete it.'
         }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $ConfigurationPath) -Force | Out-Null
+        $material = New-EppChinaKeyMaterial
+        if (-not $application) {
+            $application = New-EppApplication -Inputs $inputs -DisplayName 'EPP Aliyun China'
+            $inputs.ApplicationId = $application.AppId
+            Write-Host "Created dedicated global application: $($application.AppId)"
+            $inputs.NewApplicationDisplayName = $application.DisplayName
+        }
+        $version = if ($application.Api.RequestedAccessTokenVersion -eq 2 -or $inputs['NewApplicationDisplayName']) { '2' } else { '1' }
+        $uris = @($application.IdentifierUris | Where-Object { $_ })
+        if ($version -eq '1' -and $uris.Count -gt 1) { throw 'An existing v1 application has ambiguous identifier URIs. Omit -ApplicationId to create a dedicated v2 application.' }
+        $state = @{
+            schemaVersion = 1; status = 'pending'; tenantId = $inputs.TenantId; applicationId = $inputs.ApplicationId
+            tokenVersion = $version; identifierUri = if ($version -eq '1' -and $uris.Count) { $uris[0] } else { "api://$($inputs.ApplicationId)" }
+            keyId = $material.keyId; certificate = $material.certificate; privateKey = $material.privateKey
+        }
+        Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
     }
     $configureTokenVersion = $state.tokenVersion -eq '2' -and $application.Api.RequestedAccessTokenVersion -ne 2
     $version = if ($application.Api.RequestedAccessTokenVersion -eq 2) { '2' } else { '1' }
@@ -2551,15 +2577,58 @@ function Invoke-EppChinaGlobalSetup {
     Assert-EppApiKeyApplicationAudience -Inputs $inputs -Application $application
     if ($application.TokenEncryptionKeyId) { throw 'The endpoint application has unsupported token encryption enabled.' }
     $encryptionKeys = @($application.KeyCredentials | Where-Object Usage -eq 'Encrypt')
-    if ($encryptionKeys.Count -and ($encryptionKeys.Count -ne 1 -or $encryptionKeys[0].KeyId -ne $state.keyId -or
-        -not $encryptionKeys[0].Key -or [Convert]::ToBase64String([byte[]]$encryptionKeys[0].Key) -cne $state.certificate)) {
+    $rotation = $state['rotation']
+    if ($rotation -and $rotation.phase -notin @('pending-global', 'awaiting-china', 'completed')) {
+        throw 'The saved certificate rotation state is invalid. Inspect it before retrying.'
+    }
+    if ($CertificateAction -eq 'Replace' -and (-not $rotation -or $rotation.phase -eq 'completed')) {
+        if ($state.status -ne 'ready' -or $encryptionKeys.Count -ne 1 -or
+            $encryptionKeys[0].KeyId -ne $state.keyId -or -not $encryptionKeys[0].Key -or
+            [Convert]::ToBase64String([byte[]]$encryptionKeys[0].Key) -cne $state.certificate) {
+            throw 'Replace requires the verified saved certificate and matching registered encryption credential.'
+        }
+        $rotation = @{
+            phase = 'pending-global'
+            previous = @{ keyId = $state.keyId; certificate = $state.certificate; privateKey = $state.privateKey }
+            candidate = New-EppChinaKeyMaterial
+        }
+        $state.rotation = $rotation
+        $state.status = 'pending'
+        Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
+        Write-Warning 'The global certificate will be replaced before China receives the new private key. Schedule a maintenance window and complete both phases promptly.'
+    }
+    if ($rotation -and $rotation.phase -eq 'pending-global' -and $CertificateAction -ne 'Replace') {
+        throw 'Certificate replacement is pending. Rerun global setup with -CertificateAction Replace.'
+    }
+    $material = if ($rotation -and $rotation.phase -eq 'pending-global') {
+        if ($rotation.candidate -isnot [hashtable] -or $rotation.previous -isnot [hashtable]) {
+            throw 'The saved certificate rotation material is incomplete.'
+        }
+        if ($rotation.previous.keyId -ne $state.keyId -or $rotation.previous.certificate -cne $state.certificate -or
+            $rotation.previous.privateKey -cne $state.privateKey -or
+            (ConvertTo-EppGuid ([string]$rotation.candidate.keyId)) -eq $state.keyId) {
+            throw 'The saved certificate rotation material does not match the previous configuration.'
+        }
+        Assert-EppChinaKeyMaterial -State $rotation.candidate
+        $rotation.candidate
+    } else {
+        Assert-EppChinaKeyMaterial -State $state
+        $state
+    }
+    $isPrevious = $rotation -and $rotation.phase -eq 'pending-global' -and $encryptionKeys.Count -eq 1 -and
+        $encryptionKeys[0].KeyId -eq $rotation.previous.keyId -and $encryptionKeys[0].Key -and
+        [Convert]::ToBase64String([byte[]]$encryptionKeys[0].Key) -ceq $rotation.previous.certificate
+    $isSelected = $encryptionKeys.Count -eq 1 -and $encryptionKeys[0].KeyId -eq $material.keyId -and
+        $encryptionKeys[0].Key -and [Convert]::ToBase64String([byte[]]$encryptionKeys[0].Key) -ceq $material.certificate
+    if (($encryptionKeys.Count -and -not $isPrevious -and -not $isSelected) -or
+        ($rotation -and $rotation.phase -eq 'pending-global' -and $encryptionKeys.Count -ne 1)) {
         throw 'The registered encryption certificate differs from the saved configuration. No certificates will be removed.'
     }
     $plan = @{
         Snapshot = Get-EppKeyCredentialSnapshot $application.KeyCredentials
         NonEncryptionSnapshot = Get-EppKeyCredentialSnapshot @($application.KeyCredentials | Where-Object Usage -ne 'Encrypt')
-        Action = if ($encryptionKeys.Count) { 'Reuse' } else { 'Create' }
-        KeyId = $state.keyId; RemoveKeyIds = @()
+        Action = if ($isPrevious) { 'Replace' } elseif ($isSelected) { 'Reuse' } else { 'Create' }
+        KeyId = $material.keyId; RemoveKeyIds = if ($isPrevious) { @([string]$encryptionKeys[0].KeyId) } else { @() }
     }
     $context = [pscustomobject]@{
         Application = $application; CertificatePlan = $plan
@@ -2573,18 +2642,23 @@ function Invoke-EppChinaGlobalSetup {
     if ($configureTokenVersion) {
         Invoke-EppGraphRequest -Inputs $inputs -Method PATCH -Path "/v1.0/applications/$($application.Id)" -Body @{ api = @{ requestedAccessTokenVersion = 2 } } | Out-Null
     }
-    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($state.certificate))
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($material.certificate))
     try {
-        if ($plan.Action -eq 'Create' -or $application.IdentifierUris -notcontains $state.identifierUri) {
+        if ($plan.Action -in @('Create', 'Replace') -or $application.IdentifierUris -notcontains $state.identifierUri) {
             Set-EppApplicationEndpoint -Inputs $inputs -Context $context -Outputs @{ identifierUri = @{ value = $state.identifierUri } } `
-                -Certificate $certificate -KeyId $state.keyId -ConfigureFederation $false
+                -Certificate $certificate -KeyId $material.keyId -ConfigureFederation $false
         }
-        $trust = Assert-EppGraphAccess -Inputs $inputs -Certificate $certificate -KeyId $state.keyId `
+        $trust = Assert-EppGraphAccess -Inputs $inputs -Certificate $certificate -KeyId $material.keyId `
             -IdentifierUri $state.identifierUri -CertificatePlan $plan
         $readback = Get-EppApplication -Inputs $inputs -ClientId $inputs.ApplicationId
         $version = if ($readback.Api.RequestedAccessTokenVersion -eq 2) { '2' } else { '1' }
         if ($version -ne $state.tokenVersion) { throw 'Application readback did not verify the configured access-token version.' }
     } finally { $certificate.Dispose() }
+    if ($rotation -and $rotation.phase -eq 'pending-global') {
+        foreach ($field in @('keyId', 'certificate', 'privateKey')) { $state[$field] = $material[$field] }
+        $rotation.Remove('candidate')
+        $rotation.phase = 'awaiting-china'
+    }
     $state.status = 'ready'
     Save-EppChinaGlobalState -Path $ConfigurationPath -State $state
     Write-Host 'Global BYOT incoming permissions verified. Switch to AzureChinaCloud for deployment.'
@@ -3435,4 +3509,4 @@ function Invoke-EppSetup {
     }
 }
 
-Export-ModuleMember -Function Invoke-EppSetup, Invoke-EppChinaGlobalSetup, Read-EppChinaGlobalConfiguration
+Export-ModuleMember -Function Invoke-EppSetup, Invoke-EppChinaGlobalSetup, Read-EppChinaGlobalConfiguration, Complete-EppChinaCertificateRotation

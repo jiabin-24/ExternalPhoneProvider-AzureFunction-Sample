@@ -66,6 +66,7 @@
     all registered encryption certificates. Interactive selection defaults to Replace when
     encryption certificates exist; changes still require final deployment approval.
     An explicit choice is required for existing certificates in unattended mode.
+    For aliyun-21v global setup, Reuse is the default; Replace starts or resumes rotation.
 .PARAMETER EncryptionKeyId
     App-registration key ID to keep when reusing a certificate. Required for unattended reuse.
 .PARAMETER KeyVaultCertificateId
@@ -117,13 +118,18 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Provider -eq 'aliyun-21v') {
     if ($ConfigureGlobal) {
-        $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ConfigureGlobal', 'TenantId', 'ApplicationId', 'ApproveDeployment', 'PassThru', 'GlobalConfigurationPath') })
+        $unsupported = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Provider', 'ConfigureGlobal', 'TenantId', 'ApplicationId', 'ApproveDeployment', 'PassThru', 'GlobalConfigurationPath', 'CertificateAction') })
         if ($unsupported.Count -or !$TenantId -or !$ApproveDeployment) {
             throw 'Global configuration requires -TenantId and -ApproveDeployment; China deployment parameters are not supported.'
         }
+        if ($CertificateAction -and $CertificateAction -notin @('Reuse', 'Replace')) {
+            throw 'Global China setup supports only -CertificateAction Reuse or Replace.'
+        }
         $globalModule = Import-Module (Join-Path $PSScriptRoot 'support\Epp.Setup.psm1') -PassThru -Force
         try {
-            $result = Invoke-EppChinaGlobalSetup -TenantId $TenantId -ApplicationId $ApplicationId -ConfigurationPath $GlobalConfigurationPath
+            $globalArguments = @{ TenantId = $TenantId; ApplicationId = $ApplicationId; ConfigurationPath = $GlobalConfigurationPath }
+            if ($CertificateAction) { $globalArguments.CertificateAction = $CertificateAction }
+            $result = Invoke-EppChinaGlobalSetup @globalArguments
             if ($PassThru) { $result }
         } finally { Remove-Module -ModuleInfo $globalModule }
         return
@@ -155,6 +161,9 @@ if ($Provider -eq 'aliyun-21v') {
             foreach ($field in $trustFields) { $settings[$field] = $globalSettings[$field] }
         }
         & (Join-Path $PSScriptRoot 'Deploy-AliyunChina.ps1') @settings -ApproveDeployment
+        if ($configurationModule) {
+            Complete-EppChinaCertificateRotation -Path $GlobalConfigurationPath -KeyId $globalSettings.EncryptionKeyId
+        }
     } finally {
         if ($key) { $key.Dispose() }
         if ($configurationModule) { Remove-Module -ModuleInfo $configurationModule }

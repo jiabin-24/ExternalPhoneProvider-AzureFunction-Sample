@@ -75,7 +75,7 @@ az login --tenant $globalTenant --allow-no-subscriptions
 .\setup\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal -TenantId $globalTenant -ApproveDeployment
 ```
 
-只有身份配置验证成功后，才继续切换世纪互联。后续运行自动复用配置文件中记录的应用和证书；失败时保留配置文件，修复权限后重跑。若已有同名角色不兼容或注册的加密证书与本机记录不符，脚本会停止，不会覆盖或删除它们。证书到期前 30 天内会停止并要求处理，不会自动轮换生产密钥。
+只有身份配置验证成功后，才继续切换世纪互联。后续运行默认复用配置文件中记录的应用和证书；失败时保留配置文件，修复权限后重跑。若已有同名角色不兼容或注册的加密证书与本机记录不符，脚本会停止，不会覆盖或删除它们。证书到期前 30 天内，复用会停止，请参阅[证书轮换](#证书数量与轮换重要)。
 
 如需使用尚未配置加密证书的已有专用单租户应用，可加 `-ApplicationId '<客户端 ID>'`；已有加密证书但没有对应本机配置文件时，脚本不会猜测或替换私钥。多套部署使用不同的 `-GlobalConfigurationPath`，两个阶段传入同一路径。
 
@@ -368,9 +368,9 @@ BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信�
 
 ### 证书数量与轮换（重要）
 
-默认维护 **一张 BYOT 加密证书**：应用注册保存公钥，Key Vault 保存证书及私钥，Function 引用私钥 Secret 并记录 `EPP_ENCRYPTION_KEY_ID`。HTTPS 和 Microsoft 令牌签名证书不在轮换范围，其他已有凭据另行检查。
+默认维护 **一张 BYOT 加密证书**：应用注册保存公钥，Key Vault 保存私钥（全球版部署还保存证书），Function 引用私钥 Secret 并记录 `EPP_ENCRYPTION_KEY_ID`。HTTPS 和 Microsoft 令牌签名证书不在轮换范围，其他已有凭据另行检查。
 
-执行 [Setup-Epp.ps1](../setup/Setup-Epp.ps1)，选择 **Replace** 并批准计划，成功后会：
+**全球版部署**：执行 [Setup-Epp.ps1](../setup/Setup-Epp.ps1)，选择 **Replace** 并批准计划，成功后会：
 
 1. 创建新证书，更新 `EPP_DECRYPTION_KEY_PEM` 和 `EPP_ENCRYPTION_KEY_ID`。
 2. 刷新并验证 Function 的 Key Vault 引用，再更新应用注册中的公钥。
@@ -380,6 +380,14 @@ BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信�
 
 无版本 Secret 引用可自动获取最新版本，但[缓存可能延迟至 24 小时](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references#understand-rotation)，公钥和 Key ID 仍须同步更新。本项目使用**带版本引用**，由脚本统一更新以确保密钥匹配，不依赖“最新版本”轮换。
 
+**世纪互联部署**：安排维护窗口，在全球版登录后执行以下命令，再切换世纪互联，按[世纪互联直连](#世纪互联直连独立部署入口)第 3～6 步使用原部署参数完成部署：
+
+```powershell
+.\setup\Setup-Epp.ps1 -Provider aliyun-21v -ConfigureGlobal -TenantId $globalTenant -CertificateAction Replace -ApproveDeployment
+```
+
+脚本先替换全球版应用的公钥，再通过世纪互联部署更新 Key Vault 私钥和 Function 配置；两阶段之间短信可能失败。默认 `Reuse` 沿用原证书，`Replace` 支持已过期证书。保留本机加密配置文件；全球版步骤失败时以相同的 `Replace` 命令重试，世纪互联部署失败时重跑该部署。未完成的轮换会沿用同一新证书，部署成功后才允许下一次轮换。部署成功后仍需评估并进行受控短信测试。
+
 ### 跨租户托管边界
 
 默认全球版部署流程将订阅、应用注册和 Easy Auth 的客户租户配置绑定在一起，不支持直接部署在租户 A 后，仅在租户 B 的策略中填写 A 的 URL 和 App ID。改成多租户应用也不会自动完成调用授权和证书配置。`aliyun-21v` 是独立的跨云部署路径，不使用默认流程。
@@ -388,8 +396,7 @@ BYOT 使用 HTTPS 传输，`encryptedDeliveryContext` 中的号码、OTP 等信�
 - 若 Function 必须托管在 A，需要定制部署并确认支持边界，确保 B 侧用于加密的公钥与 Function 私钥匹配，同时正确验证令牌颁发者、受众和 Microsoft 调用方；当前脚本不提供此流程。
 - 集中短信服务可采用 B 的 BYOT Function 调用 A 的短信后端。实际 BYOT 请求由 Microsoft Entra 服务发起，不是由用户直接调用 Function。
 
-<a id="environment-configuration"></a>
-## 可选：本地运行
+## 10. 本地运行（可选）
 
 在 [host.json](host.json) 同级目录创建 `local.settings.json`。下面的命令生成一次性测试私钥；不要用于 Azure，也不要覆盖已有的本地配置：
 

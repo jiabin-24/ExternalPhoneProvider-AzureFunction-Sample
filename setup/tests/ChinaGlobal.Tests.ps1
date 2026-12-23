@@ -18,6 +18,7 @@ try {
         $script:ObjectId = '33333333-3333-3333-3333-333333333333'
         $script:Account = @{ id = '44444444-4444-4444-4444-444444444444'; tenantId = $script:Tenant; environmentName = 'AzureCloud'; user = @{ type = 'user' } }
         $script:Creates = 0; $script:Writes = 0; $script:GrantFailure = $false; $script:SkipGrant = $false
+        $script:FailKeyPatchBefore = $false; $script:FailKeyPatchAfter = $false
         $script:Application = $null
         $script:Assignments = [Collections.Generic.List[object]]::new()
         $script:Principals = @{
@@ -50,12 +51,14 @@ try {
                 if ($Body.ContainsKey('api')) { $script:Application.Api.RequestedAccessTokenVersion = $Body.api.requestedAccessTokenVersion }
                 if ($Body.ContainsKey('identifierUris')) { $script:Application.IdentifierUris = $Body.identifierUris }
                 if ($Body.ContainsKey('keyCredentials')) {
+                    if ($script:FailKeyPatchBefore) { throw 'key-patch-before' }
                     $script:Application.KeyCredentials = @($Body.keyCredentials | ForEach-Object {
                         $key = @{} + $_
                         $key.key = [Convert]::FromBase64String($key.key)
                         if ($key.customKeyIdentifier) { $key.customKeyIdentifier = [Convert]::FromBase64String($key.customKeyIdentifier) }
                         $key
                     })
+                    if ($script:FailKeyPatchAfter) { throw 'key-patch-after' }
                 }
             } elseif ($Path -eq '/v1.0/servicePrincipals/endpoint') {
                 $script:Principals.endpoint.AppRoleAssignmentRequired = $Body.appRoleAssignmentRequired
@@ -96,6 +99,7 @@ try {
             Assert ($configuration.GlobalAudience -eq $script:AppId -and $configuration.EncryptionKeyId -eq $ready.keyId -and
                 (ConvertFrom-SecureString $configuration.DecryptionKeyPem -AsPlainText) -match 'BEGIN PRIVATE KEY') 'Hand off the matching RSA private key as SecureString.'
         } finally { $configuration.DecryptionKeyPem.Dispose() }
+
         $writes = $script:Writes
         $null = Invoke-EppChinaGlobalSetup @arguments
         Assert ($script:Writes -eq $writes -and $script:Creates -eq 1 -and (Read-EppChinaGlobalState -Path $path).keyId -eq $ready.keyId) 'Rerunning verified setup must not rotate certificates or mutate Graph.'
@@ -153,6 +157,66 @@ try {
                 @($script:Application.KeyCredentials | Where-Object { $_.keyId -eq $verifyKey.keyId -and $_.usage -eq 'Verify' }).Count -eq 1 -and
                 @($script:Application.AppRoles | Where-Object Value -eq 'Sms.Send').Count -eq 1) 'Reuse an existing default-v1 app, add its identifier URI, and preserve unrelated roles and Verify certificates.'
         } finally { $configuration.DecryptionKeyPem.Dispose() }
+
+        $script:Application.IdentifierUris += "api://china.example/$script:AppId"
+        $rotationArguments = @{ TenantId = $script:Tenant; ConfigurationPath = $existingPath; CertificateAction = 'Replace' }
+        $before = Read-EppChinaGlobalState -Path $existingPath
+        $script:FailKeyPatchBefore = $true
+        Assert-Throws { Invoke-EppChinaGlobalSetup @rotationArguments } 'key-patch-before'
+        $pending = Read-EppChinaGlobalState -Path $existingPath -AllowPending
+        Assert ($pending.rotation.phase -eq 'pending-global' -and $pending.rotation.previous.keyId -eq $before.keyId -and
+            $pending.rotation.candidate.keyId -ne $before.keyId -and
+            @($script:Application.KeyCredentials | Where-Object Usage -eq 'Encrypt')[0].keyId -eq $before.keyId) 'Persist both protected keys before replacing the registered certificate.'
+        Assert ((Get-Content -LiteralPath $existingPath -Raw) -notmatch 'BEGIN.*PRIVATE KEY') 'Neither rotation key is saved as plaintext.'
+        Assert-Throws { Invoke-EppChinaGlobalSetup -TenantId $script:Tenant -ConfigurationPath $existingPath } 'replacement is pending'
+        $extra = @{} + @($script:Application.KeyCredentials | Where-Object Usage -eq 'Encrypt')[0]
+        $extra.keyId = [guid]::NewGuid().ToString()
+        $script:Application.KeyCredentials += $extra
+        Assert-Throws { Invoke-EppChinaGlobalSetup @rotationArguments } 'differs from the saved'
+        $script:Application.KeyCredentials = @($script:Application.KeyCredentials | Where-Object { $_.keyId -ne $extra.keyId })
+        $script:FailKeyPatchBefore = $false; $script:FailKeyPatchAfter = $true
+        Assert-Throws { Invoke-EppChinaGlobalSetup @rotationArguments } 'key-patch-after'
+        Assert (@($script:Application.KeyCredentials | Where-Object Usage -eq 'Encrypt')[0].keyId -eq $pending.rotation.candidate.keyId) 'Simulate a lost response after Graph accepted the candidate.'
+        $script:FailKeyPatchAfter = $false
+        $null = Invoke-EppChinaGlobalSetup @rotationArguments
+        $rotated = Read-EppChinaGlobalState -Path $existingPath
+        Assert ($rotated.rotation.phase -eq 'awaiting-china' -and $rotated.keyId -eq $pending.rotation.candidate.keyId -and
+            $rotated.rotation.previous.privateKey -ceq $before.privateKey -and
+            @($script:Application.KeyCredentials | Where-Object { $_.keyId -eq $verifyKey.keyId -and $_.usage -eq 'Verify' }).Count -eq 1 -and
+            $script:Application.IdentifierUris -contains "api://china.example/$script:AppId") 'Resume the same candidate and preserve non-encryption credentials and identifier URIs.'
+        $writes = $script:Writes
+        $null = Invoke-EppChinaGlobalSetup @rotationArguments
+        Assert ($script:Writes -eq $writes -and (Read-EppChinaGlobalState -Path $existingPath).keyId -eq $rotated.keyId) 'Do not generate another certificate while China deployment is pending.'
+        $configuration = Read-EppChinaGlobalConfiguration -Path $existingPath
+        try { Assert ($configuration.EncryptionKeyId -eq $rotated.keyId) 'China receives the verified candidate key.' }
+        finally { $configuration.DecryptionKeyPem.Dispose() }
+        Assert-Throws { Complete-EppChinaCertificateRotation -Path $existingPath -KeyId ([guid]::NewGuid().ToString()) } 'changed during China deployment'
+        Complete-EppChinaCertificateRotation -Path $existingPath -KeyId $rotated.keyId
+        Assert ((Read-EppChinaGlobalState -Path $existingPath).rotation.phase -eq 'completed') 'Mark completion only for the deployed key.'
+        $null = Invoke-EppChinaGlobalSetup @rotationArguments
+        $next = Read-EppChinaGlobalState -Path $existingPath
+        Assert ($next.keyId -ne $rotated.keyId -and $next.rotation.previous.keyId -eq $rotated.keyId) 'A completed rotation permits a later independent replacement.'
+        Complete-EppChinaCertificateRotation -Path $existingPath -KeyId $next.keyId
+
+        $rsa = [Security.Cryptography.RSA]::Create(2048); $certificate = $null; $secret = $null
+        try {
+            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Expired', $rsa,
+                [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-2), [DateTimeOffset]::UtcNow.AddDays(-1))
+            $secret = ConvertTo-SecureString $rsa.ExportPkcs8PrivateKeyPem() -AsPlainText -Force
+            $expired = Read-EppChinaGlobalState -Path $existingPath
+            $expired.certificate = [Convert]::ToBase64String($certificate.RawData)
+            $expired.privateKey = ConvertFrom-SecureString $secret
+            Save-EppChinaGlobalState -Path $existingPath -State $expired
+            $registered = @($script:Application.KeyCredentials | Where-Object Usage -eq 'Encrypt')[0]
+            $registered.key = $certificate.RawData
+            Assert-Throws { Invoke-EppChinaGlobalSetup -TenantId $script:Tenant -ConfigurationPath $existingPath } 'expired'
+            $script:FailKeyPatchAfter = $true
+            Assert-Throws { Invoke-EppChinaGlobalSetup @rotationArguments } 'key-patch-after'
+            $script:FailKeyPatchAfter = $false
+            $null = Invoke-EppChinaGlobalSetup @rotationArguments
+            Assert ((Read-EppChinaGlobalState -Path $existingPath).keyId -ne $expired.keyId) 'Explicit replacement resumes after an expired matching old certificate was replaced.'
+        } finally { foreach ($item in @($rsa, $certificate, $secret)) { if ($item) { $item.Dispose() } } }
     } $directory
     Write-Host 'Automatic global creation, encrypted key handoff, retry, reuse, trust and certificate guards passed.'
 } finally {

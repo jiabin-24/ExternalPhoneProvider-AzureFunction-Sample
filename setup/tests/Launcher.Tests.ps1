@@ -25,6 +25,7 @@ function Assert-Throws([scriptblock] $Action, [string] $Pattern) {
 function Reset-TestState {
     $state.Imports = 0; $state.Unloads = 0
     $state.AssetDirectory = ''; $state.SetupArguments = $null; $state.SetupError = ''
+    $state.Completion = $null
     $state.Repository = 'Azure-Samples/ExternalPhoneProvider-AzureFunction-Sample'
 }
 function Invoke-RestMethod { throw 'Local setup must not request GitHub.' }
@@ -63,10 +64,14 @@ function Invoke-EppSetup {
     if ($PassThru) { return [pscustomobject]@{ Marker = 'completed' } }
 }
 function Invoke-EppChinaGlobalSetup {
-    param($TenantId, $ApplicationId, $ConfigurationPath)
+    param($TenantId, $ApplicationId, $ConfigurationPath, $CertificateAction)
     $state.SetupArguments = @{} + $PSBoundParameters
     if ($state.SetupError) { throw $state.SetupError }
     return [pscustomobject]@{ Marker = 'global-configured' }
+}
+function Complete-EppChinaCertificateRotation {
+    param($Path, $KeyId)
+    $state.Completion = @{ Path = $Path; KeyId = $KeyId }
 }
 function Read-EppChinaGlobalConfiguration {
     param($Path)
@@ -118,11 +123,12 @@ if ($ApproveDeployment) {
         $region = & $launcher -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment -GlobalConfigurationPath (Join-Path $directory 'global.json')
         Assert ($region -eq 'chinanorth3' -and $state.Imports -eq 1 -and $state.Unloads -eq 1 -and
             $state.ConfigurationPath -eq (Join-Path $directory 'global.json') -and $china.Count -eq 1) 'Read automatic China trust without changing caller settings.'
+        Assert ($state.Completion.KeyId -eq 'key-id' -and $state.Completion.Path -eq $state.ConfigurationPath) 'Record rotation completion only after successful automatic deployment.'
         Assert-Throws { ConvertFrom-SecureString $state.Key -AsPlainText } 'disposed|释放|ObjectDisposed'
         Assert-Throws { & $launcher -Provider aliyun-21v -ChinaSettings @{ GlobalTenantId = 'partial' } -ApproveDeployment } 'all legacy'
         Reset-TestState
         Assert-Throws { & $launcher -Provider aliyun-21v -ChinaSettings @{ Location = 'fail-deployment' } -ApproveDeployment } 'china-deployment-failed'
-        Assert ($state.Imports -eq 1 -and $state.Unloads -eq 1) 'Unload the configuration helper after China deployment failure.'
+        Assert ($state.Imports -eq 1 -and $state.Unloads -eq 1 -and -not $state.Completion) 'Unload the helper and leave rotation pending after China deployment failure.'
         Assert-Throws { ConvertFrom-SecureString $state.Key -AsPlainText } 'disposed|释放|ObjectDisposed'
         Reset-TestState
         $legacy = @{ Location = 'chinanorth3'; GlobalTenantId = 'global-tenant'; GlobalTokenVersion = '2'; GlobalAudience = 'global-app';
@@ -138,12 +144,17 @@ if ($ApproveDeployment) {
         Assert-Throws { & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApplicationId $parameters.ApplicationId } 'ApproveDeployment'
         Assert-Throws { & $launcher -Provider aliyun -ConfigureGlobal } 'requires -Provider'
         Assert-Throws { & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApplicationId $parameters.ApplicationId -ApproveDeployment -ChinaSettings $china } 'not supported'
+        Assert-Throws { & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApproveDeployment -CertificateAction Create } 'only.*Reuse or Replace'
+        Assert-Throws { & $launcher -Provider aliyun-21v -ChinaSettings $china -ApproveDeployment -CertificateAction Replace } 'only supports'
         $result = & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApplicationId $parameters.ApplicationId -ApproveDeployment -PassThru
         Assert ($result.Marker -ceq 'global-configured' -and $state.SetupArguments.Count -eq 3 -and
             $state.SetupArguments.ApplicationId -ceq $parameters.ApplicationId -and $state.Unloads -eq 1) 'Route global-only setup without deployment parameters and unload its helper.'
         Reset-TestState
         $result = & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApproveDeployment -PassThru
         Assert ($result.Marker -eq 'global-configured' -and -not $state.SetupArguments.ApplicationId) 'Allow automatic application creation without a client ID.'
+        Reset-TestState
+        $null = & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApproveDeployment -CertificateAction Replace
+        Assert ($state.SetupArguments.CertificateAction -eq 'Replace') 'Forward explicit certificate replacement to the global phase.'
         Reset-TestState
         $state.SetupError = 'global-setup-failure'
         Assert-Throws { & $launcher -Provider aliyun-21v -ConfigureGlobal -TenantId $parameters.TenantId -ApplicationId $parameters.ApplicationId -ApproveDeployment } 'global-setup-failure'
