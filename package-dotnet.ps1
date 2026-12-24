@@ -11,7 +11,7 @@ $archive = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 if (Test-Path -LiteralPath $archive) { [IO.File]::Delete($archive) }
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('epp-dotnet-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $temporary 'app'
-$runtime = if ($China) { 'win-x64' } else { 'linux-x64' }
+$runtime = 'linux-x64'
 
 try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null

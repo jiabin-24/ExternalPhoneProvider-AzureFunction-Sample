@@ -11,7 +11,6 @@ param createInsights bool = false
 param createStorage bool = false
 param createVault bool = false
 param createPlan bool = false
-param createShare bool = false
 param createSite bool = false
 param principalId string = ''
 param principalType string = ''
@@ -22,7 +21,7 @@ var storageName = 'epp${suffix}'
 var vaultName = 'epp-${suffix}'
 var workspaceName = 'epp-${suffix}-logs'
 var insightsName = 'epp-${suffix}-insights'
-var planName = '${functionAppName}-y1'
+var planName = '${functionAppName}-b1'
 var tags = {
   managedBy: 'EPP-AliyunChina'
   deployment: deploymentId
@@ -86,21 +85,16 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = if (phase == 'base' && cr
   name: planName
   location: location
   tags: tags
-  kind: 'functionapp'
-  sku: { name: 'Y1', tier: 'Dynamic' }
-  properties: { reserved: false }
-}
-
-resource share 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = if (phase == 'site' && createShare) {
-  name: '${storageName}/default/${functionAppName}'
-  properties: { shareQuota: 5 }
+  kind: 'linux'
+  sku: { name: 'B1', tier: 'Basic', capacity: 1 }
+  properties: { reserved: true }
 }
 
 resource site 'Microsoft.Web/sites@2024-04-01' = if (phase == 'site' && createSite) {
   name: functionAppName
   location: location
   tags: tags
-  kind: 'functionapp'
+  kind: 'functionapp,linux'
   identity: { type: 'SystemAssigned' }
   properties: {
     serverFarmId: resourceId('Microsoft.Web/serverfarms', planName)
@@ -108,13 +102,12 @@ resource site 'Microsoft.Web/sites@2024-04-01' = if (phase == 'site' && createSi
     publicNetworkAccess: 'Disabled'
     keyVaultReferenceIdentity: 'SystemAssigned'
     siteConfig: {
+      alwaysOn: true
       http20Enabled: true
       minTlsVersion: '1.2'
-      netFrameworkVersion: 'v11.0'
-      use32BitWorkerProcess: false
+      linuxFxVersion: 'DOTNET-ISOLATED|11.0'
     }
   }
-  dependsOn: [share]
 }
 
 resource existingVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: vaultName }

@@ -159,21 +159,23 @@ function Assert-ChinaCoreResources($Storage, $Vault, $Plan) {
         ($Storage -and ($Storage.kind -ne 'StorageV2' -or $Storage.sku.name -ne 'Standard_LRS' -or
             !$Storage.properties.allowSharedKeyAccess -or $Storage.properties.allowBlobPublicAccess -or
             !$Storage.properties.supportsHttpsTrafficOnly -or $Storage.properties.minimumTlsVersion -ne 'TLS1_2')) -or
-        ($Plan -and ($Plan.sku.name -ne 'Y1' -or $Plan.sku.tier -ne 'Dynamic' -or $Plan.properties.reserved))) {
-        throw 'Unexpected Key Vault, Windows Consumption plan, storage or Function App state.'
+        ($Plan -and ($Plan.sku.name -ne 'B1' -or $Plan.sku.tier -ne 'Basic' -or
+            $Plan.sku.capacity -ne 1 -or !$Plan.properties.reserved))) {
+        throw 'Unexpected Key Vault, Linux App Service B1 plan, storage or Function App state.'
     }
 }
 $deploymentId = Get-ChinaDeploymentId
 $updating = $null -ne $deploymentId
-$regions = Invoke-ChinaCli functionapp list-consumption-locations --subscription $SubscriptionId
-if (!($regions | Where-Object { ($_.name -replace ' ', '') -eq $Location })) { throw 'Windows Consumption Y1 unavailable in this region.' }
-$stacks = Invoke-ChinaRequest GET "$arm/providers/Microsoft.Web/locations/$Location/functionAppStacks?stackOsType=Windows&api-version=2024-04-01"
+$regions = Invoke-ChinaCli appservice list-locations --sku B1 --linux-workers-enabled --subscription $SubscriptionId
+if (!($regions | Where-Object { ($_.name -replace ' ', '') -eq $Location })) { throw 'Linux App Service B1 unavailable in this region.' }
+$stacks = Invoke-ChinaRequest GET "$arm/providers/Microsoft.Web/locations/$Location/functionAppStacks?stackOsType=Linux&api-version=2024-04-01"
 $runtimes = @($stacks.value | ForEach-Object { $_.properties.majorVersions } | ForEach-Object { $_.minorVersions } |
-    ForEach-Object { $_.stackSettings.windowsRuntimeSettings })
+    ForEach-Object { $_.stackSettings.linuxRuntimeSettings })
 if (!($runtimes | Where-Object {
-    $_.runtimeVersion -in @('11.0', 'v11.0') -and $_.appSettingsDictionary.FUNCTIONS_WORKER_RUNTIME -eq 'dotnet-isolated' -and
-    '~4' -in $_.supportedFunctionsExtensionVersions -and !$_.isDeprecated -and !$_.isHidden
-})) { throw 'Windows Consumption .NET 11 isolated unavailable in this region. No runtime downgrade was performed.' }
+    $_.runtimeVersion -eq 'DOTNET-ISOLATED|11.0' -and $_.appSettingsDictionary.FUNCTIONS_WORKER_RUNTIME -eq 'dotnet-isolated' -and
+    '~4' -in $_.supportedFunctionsExtensionVersions -and !$_.isDeprecated -and !$_.isHidden -and
+    @($_.Sku | Where-Object { $_.skuCode -eq 'Dedicated' }).Count -gt 0
+})) { throw 'Linux dedicated .NET 11 isolated unavailable in this region. No runtime downgrade was performed.' }
 
 foreach ($template in 'china-group.bicep', 'china-resources.bicep') {
     $path = Join-Path $PSScriptRoot "infra\$template"
@@ -192,8 +194,8 @@ function Publish-ChinaFunction {
     $vaultName = 'epp-' + $nonce.Substring(0, 20)
     $storage = "$group/providers/Microsoft.Storage/storageAccounts/$storageName"
     $vault = "$group/providers/Microsoft.KeyVault/vaults/$vaultName"
-    $plan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-y1"
-    $share = "$storage/fileServices/default/shares/$FunctionAppName"
+    $plan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-b1"
+    $legacyPlan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-y1"
     $site = "$group/providers/Microsoft.Web/sites/$FunctionAppName"
     $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/epp-$($nonce.Substring(0, 20))-logs"
     $insights = "$group/providers/Microsoft.Insights/components/epp-$($nonce.Substring(0, 20))-insights"
@@ -202,6 +204,9 @@ function Publish-ChinaFunction {
     $kvToken = Get-ChinaToken 'https://vault.azure.cn'
     # The local build may take several minutes. Recheck before the first write.
     if ((Get-ChinaDeploymentId) -cne $deploymentId) { throw 'Resource group changed during build.' }
+    if (Invoke-ChinaRequest GET "$arm${legacyPlan}?api-version=2024-04-01" -AcceptMissing $true) {
+        throw 'Existing Y1 deployment cannot be migrated automatically. Create a separate B1 deployment and validate it before switching traffic.'
+    }
     $existingStorage = Get-ChinaManagedResource $storage '2023-05-01' $true
     $existingVault = Get-ChinaManagedResource $vault '2023-07-01' $true
     $existingPlan = Get-ChinaManagedResource $plan '2024-04-01' $true
@@ -211,8 +216,8 @@ function Publish-ChinaFunction {
     $creatingApp = $null -eq $app
     $initializingApp = $creatingApp
     Assert-ChinaCoreResources $existingStorage $existingVault $existingPlan
-    if ($app -and ($app.kind -ne 'functionapp' -or $app.properties.serverFarmId -ne $plan -or $app.properties.state -ne 'Running')) {
-        throw 'Unexpected Key Vault, Windows Consumption plan, storage or Function App state.'
+    if ($app -and ($app.kind -ne 'functionapp,linux' -or $app.properties.serverFarmId -ne $plan -or $app.properties.state -ne 'Running')) {
+        throw 'Unexpected Key Vault, Linux App Service B1 plan, storage or Function App state.'
     }
     if ($existingInsights -and (!$existingWorkspace -or
             $existingInsights.properties.WorkspaceResourceId -ine $workspace -or
@@ -220,17 +225,15 @@ function Publish-ChinaFunction {
             [string]::IsNullOrWhiteSpace($existingInsights.properties.ConnectionString))) {
         throw 'Unexpected Application Insights configuration or missing workspace.'
     }
-    $existingShare = if ($existingStorage) { Invoke-ChinaRequest GET "$arm${share}?api-version=2023-05-01" -AcceptMissing $true }
     if (!$creatingApp) {
-        if (!$existingStorage -or !$existingVault -or !$existingPlan -or !$existingShare) {
+        if (!$existingStorage -or !$existingVault -or !$existingPlan) {
             throw 'Missing resources for an existing Function App; automatic recovery is only supported before Function App creation.'
         }
-        Write-Host "Updating $FunctionAppName in $ResourceGroupName (Windows Consumption Y1)."
+        Write-Host "Updating $FunctionAppName in $ResourceGroupName (Linux App Service B1, one always-on instance)."
         $previous = (Invoke-ChinaRequest POST "$arm$site/config/appsettings/list?api-version=2024-04-01").properties
         $initializingApp = $app.properties.publicNetworkAccess -eq 'Disabled' -and $previous.Count -eq 0
         if (!$initializingApp -and ($previous.EPP_PROVIDER_NAME -cne 'aliyun-21v' -or
-            $previous.AzureWebJobsStorage__blobServiceUri -ne $blob -or
-            $previous.WEBSITE_CONTENTSHARE -cne $FunctionAppName)) {
+            $previous.AzureWebJobsStorage__blobServiceUri -ne $blob)) {
             throw 'Existing app is not the expected aliyun-21v deployment.'
         }
         if (($previous.APPLICATIONINSIGHTS_CONNECTION_STRING -and
@@ -245,9 +248,9 @@ function Publish-ChinaFunction {
         }
         if ($availability.nameAvailable -ne $true) { throw 'Function App name unavailable in Azure China.' }
         if ($updating) {
-            Write-Host "Resuming $FunctionAppName in $ResourceGroupName (Windows Consumption Y1)."
+            Write-Host "Resuming $FunctionAppName in $ResourceGroupName (Linux App Service B1, one always-on instance)."
         } else {
-            Write-Host "Creating China resources in $ResourceGroupName (Windows Consumption Y1)."
+            Write-Host "Creating China resources in $ResourceGroupName (Linux App Service B1, one always-on instance; continuously billed)."
             $result = Invoke-ChinaCli deployment sub create --subscription $SubscriptionId --location $Location `
                 --name "epp-group-$buildId" --template-file (Join-Path $PSScriptRoot 'infra\china-group.bicep') `
                 --parameters "resourceGroupName=$ResourceGroupName" "location=$Location" "deploymentId=$nonce"
@@ -279,10 +282,8 @@ function Publish-ChinaFunction {
     if ($creatingApp) {
         if ($null -ne (Invoke-ChinaRequest GET $siteUrl -AcceptMissing $true)) { throw 'Refusing to overwrite an existing Function App.' }
     }
-    if (!$existingShare -or $creatingApp) {
-        Invoke-ChinaTemplate 'site' @{ createShare = !$existingShare; createSite = $creatingApp }
-    }
     if ($creatingApp) {
+        Invoke-ChinaTemplate 'site' @{ createSite = $true }
         $app = Wait-ChinaManagedResource $site '2024-04-01'
     }
     if ($app.tags.deployment -ne $nonce -or !$app.identity.principalId -or !$app.properties.httpsOnly -or
@@ -290,8 +291,8 @@ function Publish-ChinaFunction {
         throw 'Unexpected Function App identity, ingress or hostname.'
     }
     $config = (Invoke-ChinaRequest GET "$arm$site/config/web?api-version=2024-04-01").properties
-    if ($config.netFrameworkVersion -ne 'v11.0' -or $config.use32BitWorkerProcess -ne $false -or $config.linuxFxVersion) {
-        throw 'Unexpected Windows .NET 11 x64 runtime configuration.'
+    if ($config.linuxFxVersion -ne 'DOTNET-ISOLATED|11.0' -or $config.alwaysOn -ne $true) {
+        throw 'Unexpected Linux .NET 11 runtime or Always On configuration.'
     }
     Grant-ChinaRole $vault $app.identity.principalId ServicePrincipal '4633458b-17de-408a-b874-0445c86b69e6' # Key Vault Secrets User
     Grant-ChinaRole $storage $app.identity.principalId ServicePrincipal 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b' # Storage Blob Data Owner
@@ -300,8 +301,7 @@ function Publish-ChinaFunction {
         FUNCTIONS_EXTENSION_VERSION = '~4'; FUNCTIONS_WORKER_RUNTIME = 'dotnet-isolated'
         APPLICATIONINSIGHTS_CONNECTION_STRING = $existingInsights.properties.ConnectionString
         APPLICATIONINSIGHTS_AUTHENTICATION_STRING = 'Authorization=AAD'
-        WEBSITE_RUN_FROM_PACKAGE = '1'; WEBSITE_CONTENTSHARE = $FunctionAppName
-        WEBSITE_SKIP_CONTENTSHARE_VALIDATION = '1'; WEBSITE_ENABLE_SYNC_UPDATE_SITE = 'true'
+        WEBSITE_RUN_FROM_PACKAGE = '1'; WEBSITE_ENABLE_SYNC_UPDATE_SITE = 'true'
         AzureWebJobsStorage__credential = 'managedidentity'; AzureWebJobsStorage__blobServiceUri = $blob
         AzureWebJobsStorage__queueServiceUri = "https://$storageName.queue.core.chinacloudapi.cn"
         AzureWebJobsStorage__tableServiceUri = "https://$storageName.table.core.chinacloudapi.cn"
@@ -316,31 +316,22 @@ function Publish-ChinaFunction {
         ALIBABA_CLOUD_ACCESS_KEY_ID = $AliyunAccessKeyId
         ALIBABA_CLOUD_ACCESS_KEY_SECRET = $AliyunAccessKeySecret
     }
-    # Azure Files needs a shared key; keep its connection string in Key Vault, not CLI arguments or app settings.
-    $keys = Invoke-ChinaRequest POST "$arm$storage/listKeys?api-version=2023-05-01"
-    try {
-        if (!$keys.keys.Count -or [string]::IsNullOrWhiteSpace($keys.keys[0].value)) { throw 'Missing Azure Files storage key.' }
-        $secrets.WEBSITE_CONTENTAZUREFILECONNECTIONSTRING = ConvertTo-SecureString `
-            "DefaultEndpointsProtocol=https;AccountName=$storageName;AccountKey=$($keys.keys[0].value);EndpointSuffix=core.chinacloudapi.cn" -AsPlainText -Force
-    } finally { $keys = $null }
-    try {
-        foreach ($key in $secrets.Keys) {
-            $uri = "https://$vaultName.vault.azure.cn/secrets/$($key.Replace('_','-').ToLowerInvariant())"
-            $current = if ($updating) { Invoke-ChinaRequest GET "${uri}?api-version=7.4" -Token $kvToken -AcceptMissing $true }
-            $value = ConvertFrom-SecureString $secrets[$key] -AsPlainText
-            try {
-                if ($current.attributes.enabled -and [string]::Equals($current.value, $value, [StringComparison]::Ordinal)) {
-                    $secretId = $current.id
-                } else {
-                    $secretId = Wait-ChinaOperation "Storing $key" {
-                        (Invoke-ChinaRequest PUT "${uri}?api-version=7.4" @{ value = $value } $kvToken).id
-                    }
+    foreach ($key in $secrets.Keys) {
+        $uri = "https://$vaultName.vault.azure.cn/secrets/$($key.Replace('_','-').ToLowerInvariant())"
+        $current = if ($updating) { Invoke-ChinaRequest GET "${uri}?api-version=7.4" -Token $kvToken -AcceptMissing $true }
+        $value = ConvertFrom-SecureString $secrets[$key] -AsPlainText
+        try {
+            if ($current.attributes.enabled -and [string]::Equals($current.value, $value, [StringComparison]::Ordinal)) {
+                $secretId = $current.id
+            } else {
+                $secretId = Wait-ChinaOperation "Storing $key" {
+                    (Invoke-ChinaRequest PUT "${uri}?api-version=7.4" @{ value = $value } $kvToken).id
                 }
-            } finally { $value = $current = $null }
-            if ($secretId -notmatch ('^' + [regex]::Escape($uri) + '/[a-f0-9]{32}\z')) { throw 'Missing or unexpected secret version.' }
-            $settings[$key] = "@Microsoft.KeyVault(SecretUri=$secretId)"
-        }
-    } finally { $secrets.WEBSITE_CONTENTAZUREFILECONNECTIONSTRING.Dispose() }
+            }
+        } finally { $value = $current = $null }
+        if ($secretId -notmatch ('^' + [regex]::Escape($uri) + '/[a-f0-9]{32}\z')) { throw 'Missing or unexpected secret version.' }
+        $settings[$key] = "@Microsoft.KeyVault(SecretUri=$secretId)"
+    }
     if (!$creatingApp) {
         foreach ($key in $previous.Keys) {
             if (!$settings.ContainsKey($key)) { $settings[$key] = $previous[$key] }
