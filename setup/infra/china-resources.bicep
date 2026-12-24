@@ -12,15 +12,16 @@ param createStorage bool = false
 param createVault bool = false
 param createPlan bool = false
 param createSite bool = false
+param legacyNames bool = false
 param principalId string = ''
 param principalType string = ''
 param roleDefinitionId string = ''
 
-var suffix = substring(deploymentId, 0, 20)
-var storageName = 'epp${suffix}'
-var vaultName = 'epp-${suffix}'
-var workspaceName = 'epp-${suffix}-logs'
-var insightsName = 'epp-${suffix}-insights'
+var suffix = substring(deploymentId, 0, legacyNames ? 20 : 10)
+var storageName = legacyNames ? 'epp${suffix}' : 'entrasms${suffix}'
+var vaultName = legacyNames ? 'epp-${suffix}' : 'entra-sms-${suffix}-kv'
+var workspaceName = legacyNames ? 'epp-${suffix}-logs' : 'entra-sms-${suffix}-logs'
+var insightsName = legacyNames ? 'epp-${suffix}-insights' : 'entra-sms-${suffix}-insights'
 var planName = '${functionAppName}-b1'
 var tags = {
   managedBy: 'EPP-AliyunChina'

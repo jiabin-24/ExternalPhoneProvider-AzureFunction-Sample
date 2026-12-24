@@ -38,6 +38,12 @@ Assert ($storage.properties.allowSharedKeyAccess -and !$storage.properties.allow
     $storage.properties.minimumTlsVersion -eq 'TLS1_2') 'Unexpected storage security settings.'
 Assert ($plan.sku.name -eq 'B1' -and $plan.sku.tier -eq 'Basic' -and $plan.sku.capacity -eq 1 -and
     $plan.properties.reserved -and $plan.kind -eq 'linux') 'Expected a single-instance Linux App Service B1 plan.'
+Assert (!$template.parameters.legacyNames.defaultValue -and
+    $template.variables.suffix.Contains("if(parameters('legacyNames'), 20, 10)") -and
+    $template.variables.storageName.Contains('entrasms{0}') -and
+    $template.variables.vaultName.Contains('entra-sms-{0}-kv') -and
+    $template.variables.workspaceName.Contains('entra-sms-{0}-logs') -and
+    $template.variables.insightsName.Contains('entra-sms-{0}-insights')) 'Unexpected resource naming expressions.'
 Assert ($site.identity.type -eq 'SystemAssigned' -and $site.properties.publicNetworkAccess -eq 'Disabled' -and
     $site.properties.httpsOnly -and $site.kind -eq 'functionapp,linux' -and
     $site.properties.siteConfig.linuxFxVersion -eq 'DOTNET-ISOLATED|11.0' -and

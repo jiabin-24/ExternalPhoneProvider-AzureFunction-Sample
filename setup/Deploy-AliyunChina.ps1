@@ -85,7 +85,8 @@ function Wait-ChinaOperation($Description, [scriptblock] $Operation) {
 function Invoke-ChinaTemplate($Phase, $Parameters = @{}) {
     $values = @(
         "phase=$Phase", "location=$Location", "deploymentId=$nonce",
-        "tenantId=$($account.tenantId)", "functionAppName=$FunctionAppName"
+        "tenantId=$($account.tenantId)", "functionAppName=$FunctionAppName",
+        "legacyNames=$($legacyNames.ToString().ToLowerInvariant())"
     )
     foreach ($key in $Parameters.Keys) {
         $value = $Parameters[$key]
@@ -190,29 +191,45 @@ $root = Split-Path -Parent $PSScriptRoot
 $zip = Join-Path $root "artifacts\dotnet\china-$buildId.zip"
 
 function Publish-ChinaFunction {
-    $storageName = 'epp' + $nonce.Substring(0, 20)
-    $vaultName = 'epp-' + $nonce.Substring(0, 20)
-    $storage = "$group/providers/Microsoft.Storage/storageAccounts/$storageName"
-    $vault = "$group/providers/Microsoft.KeyVault/vaults/$vaultName"
     $plan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-b1"
     $legacyPlan = "$group/providers/Microsoft.Web/serverfarms/$FunctionAppName-y1"
     $site = "$group/providers/Microsoft.Web/sites/$FunctionAppName"
-    $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/epp-$($nonce.Substring(0, 20))-logs"
-    $insights = "$group/providers/Microsoft.Insights/components/epp-$($nonce.Substring(0, 20))-insights"
     $siteUrl = "$arm${site}?api-version=2024-04-01"
-    $blob = "https://$storageName.blob.core.chinacloudapi.cn"
     $kvToken = Get-ChinaToken 'https://vault.azure.cn'
     # The local build may take several minutes. Recheck before the first write.
     if ((Get-ChinaDeploymentId) -cne $deploymentId) { throw 'Resource group changed during build.' }
     if (Invoke-ChinaRequest GET "$arm${legacyPlan}?api-version=2024-04-01" -AcceptMissing $true) {
         throw 'Existing Y1 deployment cannot be migrated automatically. Create a separate B1 deployment and validate it before switching traffic.'
     }
-    $existingStorage = Get-ChinaManagedResource $storage '2023-05-01' $true
-    $existingVault = Get-ChinaManagedResource $vault '2023-07-01' $true
+    $short = $nonce.Substring(0, 10)
+    $old = $nonce.Substring(0, 20)
+    $newNames = @("entrasms$short", "entra-sms-$short-kv", "entra-sms-$short-logs", "entra-sms-$short-insights")
+    $oldNames = @("epp$old", "epp-$old", "epp-$old-logs", "epp-$old-insights")
+    $paths = @('Microsoft.Storage/storageAccounts', 'Microsoft.KeyVault/vaults',
+        'Microsoft.OperationalInsights/workspaces', 'Microsoft.Insights/components')
+    $versions = @('2023-05-01', '2023-07-01', '2023-09-01', '2020-02-02')
+    $newResources = @()
+    $oldResources = @()
+    for ($i = 0; $i -lt $paths.Count; $i++) {
+        $newResources += Get-ChinaManagedResource "$group/providers/$($paths[$i])/$($newNames[$i])" $versions[$i] $true
+        $oldResources += if ($updating) {
+            Get-ChinaManagedResource "$group/providers/$($paths[$i])/$($oldNames[$i])" $versions[$i] $true
+        } else { $null }
+    }
+    $legacyNames = @($oldResources | Where-Object { $null -ne $_ }).Count -gt 0
+    if ($legacyNames -and @($newResources | Where-Object { $null -ne $_ }).Count -gt 0) {
+        throw 'Both legacy and new resource names exist. Resolve the naming conflict before deploying.'
+    }
+    $names = if ($legacyNames) { $oldNames } else { $newNames }
+    $resources = if ($legacyNames) { $oldResources } else { $newResources }
+    $storageName, $vaultName = $names[0], $names[1]
+    $storage, $vault, $workspace, $insights = for ($i = 0; $i -lt $paths.Count; $i++) {
+        "$group/providers/$($paths[$i])/$($names[$i])"
+    }
+    $existingStorage, $existingVault, $existingWorkspace, $existingInsights = $resources
+    $blob = "https://$storageName.blob.core.chinacloudapi.cn"
     $existingPlan = Get-ChinaManagedResource $plan '2024-04-01' $true
     $app = Get-ChinaManagedResource $site '2024-04-01' $true
-    $existingWorkspace = Get-ChinaManagedResource $workspace '2023-09-01' $true
-    $existingInsights = Get-ChinaManagedResource $insights '2020-02-02' $true
     $creatingApp = $null -eq $app
     $initializingApp = $creatingApp
     Assert-ChinaCoreResources $existingStorage $existingVault $existingPlan

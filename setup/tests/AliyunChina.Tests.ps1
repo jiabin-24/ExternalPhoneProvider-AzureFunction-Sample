@@ -81,11 +81,18 @@ function az {
                     Invoke-MockDeploymentResource $group $base
                 } else {
                     Assert ($template.EndsWith('china-resources.bicep') -and $args -contains 'Incremental') 'Expected incremental resource Bicep.'
-                    $suffix = $values.deploymentId.Substring(0, 20)
-                    $storage = "$group/providers/Microsoft.Storage/storageAccounts/epp$suffix"
-                    $vault = "$group/providers/Microsoft.KeyVault/vaults/epp-$suffix"
-                    $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/epp-$suffix-logs"
-                    $insights = "$group/providers/Microsoft.Insights/components/epp-$suffix-insights"
+                    if ($values.legacyNames -eq 'true') {
+                        $suffix = $values.deploymentId.Substring(0, 20)
+                        $names = @("epp$suffix", "epp-$suffix", "epp-$suffix-logs", "epp-$suffix-insights")
+                    } else {
+                        Assert ($values.legacyNames -eq 'false') 'Missing naming convention.'
+                        $suffix = $values.deploymentId.Substring(0, 10)
+                        $names = @("entrasms$suffix", "entra-sms-$suffix-kv", "entra-sms-$suffix-logs", "entra-sms-$suffix-insights")
+                    }
+                    $storage = "$group/providers/Microsoft.Storage/storageAccounts/$($names[0])"
+                    $vault = "$group/providers/Microsoft.KeyVault/vaults/$($names[1])"
+                    $workspace = "$group/providers/Microsoft.OperationalInsights/workspaces/$($names[2])"
+                    $insights = "$group/providers/Microsoft.Insights/components/$($names[3])"
                     switch ($values.phase) {
                         'base' {
                             if ($values.createWorkspace -eq 'true') {
@@ -283,6 +290,10 @@ try {
         $state.settings.FUNCTIONS_EXTENSION_VERSION -eq '~4') 'Missing Linux runtime/package settings.'
     $workspacePath = @($state.sites.Keys | Where-Object { $_ -match '/providers/Microsoft.OperationalInsights/workspaces/[^/]+$' })[0]
     $insightsPath = @($state.sites.Keys | Where-Object { $_ -match '/providers/Microsoft.Insights/components/[^/]+$' })[0]
+    $suffix = $site.tags.deployment.Substring(0, 10)
+    Assert ($workspacePath.EndsWith("/entra-sms-$suffix-logs") -and $insightsPath.EndsWith("/entra-sms-$suffix-insights") -and
+        @($state.sites.Keys | Where-Object { $_ -like "*/storageAccounts/entrasms$suffix" }).Count -eq 1 -and
+        @($state.sites.Keys | Where-Object { $_ -like "*/vaults/entra-sms-$suffix-kv" }).Count -eq 1) 'Unexpected new resource names.'
     $insights = $state.sites[$insightsPath]
     $metricsRolePath = @($state.sites.Keys | Where-Object {
         $_ -like "$insightsPath/providers/Microsoft.Authorization/roleAssignments/*"
@@ -377,6 +388,27 @@ try {
     $writes = $state.writes
     Expect-Failure { & $deploy @update -ApproveDeployment } 'mismatched'
     Assert ($state.writes -eq $writes) 'Mismatched resource must block all writes.'
+    Reset-State
+    $deployment = '0123456789abcdef0123456789abcdef'
+    $groupPath = "/subscriptions/$testSubscriptionId/resourceGroups/$testResourceGroupName"
+    $tags = @{ managedBy = 'EPP-AliyunChina'; deployment = $deployment }
+    $state.sites[$groupPath] = @{ location = 'chinaeast2'; tags = $tags }
+    $legacyWorkspace = "$groupPath/providers/Microsoft.OperationalInsights/workspaces/epp-$($deployment.Substring(0, 20))-logs"
+    $state.sites[$legacyWorkspace] = @{ location = 'chinaeast2'; tags = $tags; properties = @{ retentionInDays = 30 } }
+    $retainedWorkspace = $state.sites[$legacyWorkspace]
+    $null = & $deploy @parameters -ApproveDeployment 6>$null
+    Assert ([object]::ReferenceEquals($retainedWorkspace, $state.sites[$legacyWorkspace]) -and $state.uploaded -and
+        @($state.sites.Keys | Where-Object { $_ -like "*/storageAccounts/epp$($deployment.Substring(0, 20))" }).Count -eq 1 -and
+        ($state.cli -join ' ') -match 'legacyNames=true') 'Legacy partial deployment must retain its naming convention.'
+    $count = $state.sites.Count
+    $state.resolved = 0
+    $null = & $deploy @parameters -ApproveDeployment 6>$null
+    Assert ($state.sites.Count -eq $count -and $state.secrets.Count -eq 3) 'Legacy redeployment must reuse existing resources.'
+    $newWorkspace = "$groupPath/providers/Microsoft.OperationalInsights/workspaces/entra-sms-$($deployment.Substring(0, 10))-logs"
+    $state.sites[$newWorkspace] = $retainedWorkspace
+    $writes = $state.writes
+    Expect-Failure { & $deploy @parameters -ApproveDeployment } 'Both legacy and new resource names exist'
+    Assert ($state.writes -eq $writes) 'Mixed naming conventions must block writes.'
     foreach ($failure in '/workspaces/[^/]+$', '/components/[^/]+$', '/storageAccounts/[^/]+$', '/vaults/[^/]+$', '/serverfarms/test-epp-b1$', '/sites/test-epp$') {
         Reset-State
         $state.failPattern = $failure
